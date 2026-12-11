@@ -133,7 +133,7 @@ public final class OptikpiPush {
 
   /**
    * For apps with their own FirebaseMessagingService: call from its onMessageReceived.
-   * Draws the push and tracks its impression. Blocking (downloads images): call it there only.
+   * Draws the push and, once it's shown, tracks its impression. Blocking (downloads images): call it there only.
    */
   public static void handleMessage(@NonNull Context context, @NonNull RemoteMessage message) {
     Context appContext = context.getApplicationContext();
@@ -149,8 +149,10 @@ public final class OptikpiPush {
     if (imageUrl == null && notification != null && notification.getImageUrl() != null) {
       imageUrl = notification.getImageUrl().toString();
     }
-    PushNotifier.show(appContext, title, body, imageUrl, data);
-    PushTracker.track(appContext, data, PushTracker.IMPRESSION);
+    // Only a push the player can see counts as an impression.
+    if (PushNotifier.show(appContext, title, body, imageUrl, data)) {
+      PushTracker.track(appContext, data, PushTracker.IMPRESSION);
+    }
   }
 
   /** For apps with their own FirebaseMessagingService: call from its onNewToken. */

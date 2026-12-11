@@ -75,3 +75,20 @@ test("trackingId and carousel image are read from the data payload", () => {
   );
   assert.equal(sw.firstCarouselImage({ carousel: "broken" }), undefined);
 });
+
+test("a tap on a notification Firebase drew itself still opens data.url and tracks the click", () => {
+  const firebaseDrawn = {
+    FCM_MSG: { data: { url: "/games", analyticsLabel: "t1" }, notification: { title: "Hi" } },
+  };
+  assert.deepEqual(plain(sw.tapDetails(firebaseDrawn, ORIGIN)), {
+    url: `${ORIGIN}/games`,
+    trackingId: "t1",
+    trackClick: true,
+  });
+
+  const campaignLink = { FCM_MSG: { data: { analyticsLabel: "t2" }, fcmOptions: { link: "https://r.example/x" } } };
+  assert.equal(sw.tapDetails(campaignLink, ORIGIN).trackClick, false);
+
+  const drawnBySdk = { url: `${ORIGIN}/a`, trackingId: "t3", trackClick: true };
+  assert.deepEqual(plain(sw.tapDetails(drawnBySdk, ORIGIN)), drawnBySdk);
+});

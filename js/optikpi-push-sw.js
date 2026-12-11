@@ -309,19 +309,42 @@
     ]);
   }
 
+  /**
+   * What a tap on a notification opens and tracks. Ours carry `url`, `trackingId` and
+   * `trackClick`; one Firebase drew itself keeps the push under `FCM_MSG`.
+   */
+  function tapDetails(notificationData, origin) {
+    const firebasePayload = notificationData?.FCM_MSG;
+    if (!firebasePayload) {
+      return {
+        url: notificationData?.url,
+        trackingId: notificationData?.trackingId || null,
+        trackClick: Boolean(notificationData?.trackClick),
+      };
+    }
+    return {
+      url: resolveNotificationUrl(getUrlFromPayload(firebasePayload), origin),
+      trackingId: getTrackingIdFromPayload(firebasePayload),
+      trackClick: shouldTrackPushClick(firebasePayload),
+    };
+  }
+
   function onNotificationClick(event) {
-    event.notification.close();
     const data = event.notification.data ?? {};
+    // Firebase's own click handler only opens `fcmOptions.link` and tracks nothing. This handler is
+    // added before Firebase's, so it takes over Firebase-drawn notifications too.
+    if (data.FCM_MSG) event.stopImmediatePropagation();
+    event.notification.close();
 
     if (event.action?.startsWith(BUTTON_ACTION_PREFIX)) {
       event.waitUntil(handleButton(data, event.action));
       return;
     }
-    const trackingId = data.trackingId || null;
+    const tap = tapDetails(data, origin());
     event.waitUntil(
       Promise.all([
-        openNotificationUrl(data.url, trackingId),
-        data.trackClick ? sendTrackEvent(trackingId, "click") : undefined,
+        openNotificationUrl(tap.url, tap.trackingId),
+        tap.trackClick ? sendTrackEvent(tap.trackingId, "click") : undefined,
       ])
     );
   }
@@ -339,6 +362,9 @@
       customActionRoutes: options.customActionRoutes ?? {},
     });
 
+    // Before Firebase loads: listeners run in the order they were added (see onNotificationClick).
+    root.addEventListener("notificationclick", onNotificationClick);
+
     const version = options.firebaseVersion ?? FIREBASE_VERSION;
     root.importScripts(
       `https://www.gstatic.com/firebasejs/${version}/firebase-app-compat.js`,
@@ -355,7 +381,6 @@
         event.waitUntil(showPush(event.data.payload));
       }
     });
-    root.addEventListener("notificationclick", onNotificationClick);
   }
 
   const api = {
@@ -367,6 +392,7 @@
     shouldTrackPushClick,
     getTrackingIdFromPayload,
     firstCarouselImage,
+    tapDetails,
   };
   root.OptikpiPushSW = api;
   if (typeof module !== "undefined") module.exports = api;

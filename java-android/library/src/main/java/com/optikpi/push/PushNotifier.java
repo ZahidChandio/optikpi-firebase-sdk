@@ -56,15 +56,16 @@ final class PushNotifier {
     manager.createNotificationChannel(channel);
   }
 
+  /** Posts the push; false when it couldn't be shown (notifications off or not allowed). */
   @SuppressWarnings("MissingPermission") // Checked through areNotificationsEnabled.
-  static void show(
+  static boolean show(
       @NonNull Context context,
       @Nullable String title,
       @Nullable String body,
       @Nullable String imageUrl,
       @NonNull Map<String, String> data) {
     NotificationManagerCompat manager = NotificationManagerCompat.from(context);
-    if (!manager.areNotificationsEnabled()) return;
+    if (!manager.areNotificationsEnabled()) return false;
     ensureChannel(context);
 
     OptikpiPush.Config config = OptikpiPush.config();
@@ -101,8 +102,10 @@ final class PushNotifier {
 
     try {
       manager.notify(id, builder.build());
-    } catch (SecurityException ignored) {
+      return true;
+    } catch (SecurityException e) {
       // POST_NOTIFICATIONS revoked between the check and the call.
+      return false;
     }
   }
 

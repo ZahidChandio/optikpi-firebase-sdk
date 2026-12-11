@@ -50,19 +50,19 @@ async function registerServiceWorker(path) {
     registration.waiting.postMessage({ type: "SKIP_WAITING" });
   }
 
+  // Wait for this registration, not navigator.serviceWorker.ready: `ready` only resolves for a
+  // worker whose scope covers the current page, so a worker at a nested path would never count.
   const installingWorker = registration.installing || registration.waiting;
-  if (installingWorker) {
-    await new Promise((resolve) => {
+  if (installingWorker && installingWorker.state !== "activated") {
+    await new Promise((resolve, reject) => {
       installingWorker.addEventListener("statechange", function onStateChange() {
-        if (installingWorker.state === "activated") {
-          installingWorker.removeEventListener("statechange", onStateChange);
-          resolve();
-        }
+        if (installingWorker.state === "activated") resolve();
+        else if (installingWorker.state === "redundant") reject(new Error("Service worker failed to install."));
+        else return;
+        installingWorker.removeEventListener("statechange", onStateChange);
       });
     });
   }
-
-  await navigator.serviceWorker.ready;
   return registration;
 }
 
