@@ -178,12 +178,15 @@ public final class OptikpiPush {
   }
 
   /**
-   * Call from the launch activity's onCreate (with getIntent()) and onNewIntent (with its
-   * intent, after setIntent). Returns true when the intent was
+   * Call from the launch activity's onCreate (with getIntent(), only when savedInstanceState is
+   * null) and onNewIntent (with its intent, after setIntent). Returns true when the intent was
    * a push tap (then handled: tracked and its target opened).
    */
   public static boolean handleIntent(@NonNull Activity activity, @Nullable Intent intent) {
-    if (intent == null) return false;
+    // Reopened from recent apps, Android hands back the intent the tap already used.
+    if (intent == null || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) {
+      return false;
+    }
     Map<String, String> data = consumePushData(intent);
     if (data == null) return false;
     int buttonIndex = intent.getIntExtra(EXTRA_BUTTON_INDEX, -1);

@@ -37,13 +37,15 @@ OptikpiPush.init(this, new OptikpiPush.Config.Builder()
 
 Without `onOpen`, http(s) targets open in the browser and paths do nothing.
 
-**2. The launch activity** hands every intent to the SDK. A tap while the activity is open
-arrives in `onNewIntent`, where `getIntent()` is still the old intent: pass the new one.
+**2. The launch activity** hands every new intent to the SDK. A tap while the activity is open
+arrives in `onNewIntent`, where `getIntent()` is still the old intent: pass the new one. When
+Android restores the activity (`savedInstanceState` isn't null) it hands back the intent that
+first opened it, which was already handled.
 
 ```java
 @Override protected void onCreate(Bundle savedInstanceState) {
   super.onCreate(savedInstanceState);
-  OptikpiPush.handleIntent(this, getIntent());
+  if (savedInstanceState == null) OptikpiPush.handleIntent(this, getIntent());
 }
 
 @Override protected void onNewIntent(Intent intent) {
