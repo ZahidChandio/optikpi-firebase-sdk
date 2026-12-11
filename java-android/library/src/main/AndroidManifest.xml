@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+  <!-- Tracking calls and push images. -->
+  <uses-permission android:name="android.permission.INTERNET" />
+  <!-- Android 13+: the app still has to ask for it at runtime (see the README). -->
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+  <application>
+    <!-- Receives every FCM message. An app with its own FirebaseMessagingService removes this one
+         (tools:node="remove") and calls OptikpiPush.handleMessage from its own. -->
+    <service
+      android:name="com.optikpi.push.OptikpiPushMessagingService"
+      android:exported="false">
+      <intent-filter>
+        <action android:name="com.google.firebase.MESSAGING_EVENT" />
+      </intent-filter>
+    </service>
+    <receiver android:name="com.optikpi.push.DismissReceiver" android:exported="false" />
+  </application>
+</manifest>

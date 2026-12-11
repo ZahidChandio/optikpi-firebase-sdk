@@ -1,0 +1,175 @@
+package com.optikpi.push;
+
+import android.app.Activity;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.os.Build;
+import android.util.Log;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.core.app.NotificationCompat;
+import androidx.core.app.NotificationManagerCompat;
+
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/** Draws a push on channel {@link #CHANNEL_ID}, with its picture, banner and buttons. */
+final class PushNotifier {
+  static final String CHANNEL_ID = "optikpi_push";
+
+  /** The picture is drawn as a ~48dp icon: 256px covers xxxhdpi. */
+  private static final int MAX_ICON_SIDE = 256;
+  /** The banner fills the expanded notification's width. */
+  private static final int MAX_BANNER_SIDE = 1024;
+  private static final int ICON_TIMEOUT_MS = 8_000;
+  /** Fits Android's ~20s window for handling an FCM message, with room for the icon. */
+  private static final int BANNER_TIMEOUT_MS = 15_000;
+  /** Big enough for a ~1MB banner; anything larger is skipped. */
+  private static final int MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+
+  private static final AtomicInteger NEXT_ID = new AtomicInteger((int) (System.currentTimeMillis() / 1000));
+
+  private PushNotifier() {}
+
+  static void ensureChannel(@NonNull Context context) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+    NotificationManager manager = context.getSystemService(NotificationManager.class);
+    if (manager == null) return;
+    NotificationChannel channel = new NotificationChannel(
+        CHANNEL_ID,
+        context.getString(R.string.optikpi_push_channel_name),
+        NotificationManager.IMPORTANCE_HIGH);
+    channel.setDescription(context.getString(R.string.optikpi_push_channel_description));
+    manager.createNotificationChannel(channel);
+  }
+
+  @SuppressWarnings("MissingPermission") // Checked through areNotificationsEnabled.
+  static void show(
+      @NonNull Context context,
+      @Nullable String title,
+      @Nullable String body,
+      @Nullable String imageUrl,
+      @NonNull Map<String, String> data) {
+    NotificationManagerCompat manager = NotificationManagerCompat.from(context);
+    if (!manager.areNotificationsEnabled()) return;
+    ensureChannel(context);
+
+    OptikpiPush.Config config = OptikpiPush.config();
+    int id = NEXT_ID.incrementAndGet();
+    String payload = new JSONObject(data).toString();
+
+    NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_ID)
+        .setSmallIcon(config.smallIcon != 0 ? config.smallIcon : context.getApplicationInfo().icon)
+        .setContentTitle(title)
+        .setContentText(body)
+        .setPriority(NotificationCompat.PRIORITY_HIGH)
+        .setAutoCancel(true)
+        .setContentIntent(openIntent(context, config, payload, -1, id));
+
+    Bitmap icon = download(imageUrl, MAX_ICON_SIDE, ICON_TIMEOUT_MS);
+    Bitmap banner = download(PushPayload.bannerUrl(data), MAX_BANNER_SIDE, BANNER_TIMEOUT_MS);
+    if (icon != null) builder.setLargeIcon(icon);
+    if (banner != null) {
+      builder.setStyle(new NotificationCompat.BigPictureStyle()
+          .bigPicture(banner)
+          .setSummaryText(body));
+    } else if (body != null) {
+      builder.setStyle(new NotificationCompat.BigTextStyle().bigText(body));
+    }
+
+    List<PushPayload.Button> buttons = PushPayload.buttons(data);
+    for (int index = 0; index < buttons.size(); index++) {
+      PushPayload.Button button = buttons.get(index);
+      PendingIntent action = button.type.equals("dismiss")
+          ? DismissReceiver.intent(context, id)
+          : openIntent(context, config, payload, index, id);
+      builder.addAction(0, button.label, action);
+    }
+
+    try {
+      manager.notify(id, builder.build());
+    } catch (SecurityException ignored) {
+      // POST_NOTIFICATIONS revoked between the check and the call.
+    }
+  }
+
+  private static PendingIntent openIntent(
+      Context context, OptikpiPush.Config config, String payload, int buttonIndex, int notificationId) {
+    Intent intent = launchIntent(context, config.launchActivity)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        .putExtra(OptikpiPush.EXTRA_PAYLOAD, payload)
+        .putExtra(OptikpiPush.EXTRA_BUTTON_INDEX, buttonIndex)
+        .putExtra(DismissReceiver.EXTRA_NOTIFICATION_ID, notificationId);
+    // Each button of each notification needs its own request code, or the extras are shared.
+    int requestCode = notificationId * 4 + buttonIndex + 1;
+    return PendingIntent.getActivity(
+        context, requestCode, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+  }
+
+  private static Intent launchIntent(Context context, @Nullable Class<? extends Activity> activity) {
+    if (activity != null) return new Intent(context, activity);
+    Intent launcher = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
+    return launcher != null ? launcher : new Intent();
+  }
+
+  /** The image scaled to at most {@code maxSide}, or null when it can't be fetched in time. */
+  @Nullable
+  private static Bitmap download(@Nullable String url, int maxSide, int timeoutMs) {
+    if (url == null) return null;
+    HttpURLConnection connection = null;
+    try {
+      connection = (HttpURLConnection) new URL(url).openConnection();
+      connection.setConnectTimeout(timeoutMs);
+      connection.setReadTimeout(timeoutMs);
+      if (connection.getResponseCode() != HttpURLConnection.HTTP_OK) return null;
+      byte[] bytes = readAll(connection.getInputStream());
+      if (bytes == null) return null;
+
+      // Decode at a reduced size: a full-size photo could run out of memory.
+      BitmapFactory.Options bounds = new BitmapFactory.Options();
+      bounds.inJustDecodeBounds = true;
+      BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
+      BitmapFactory.Options options = new BitmapFactory.Options();
+      options.inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, maxSide);
+      return BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
+    } catch (Exception e) {
+      Log.w(OptikpiPush.TAG, "Push image not loaded: " + e.getMessage());
+      return null;
+    } finally {
+      if (connection != null) connection.disconnect();
+    }
+  }
+
+  @Nullable
+  private static byte[] readAll(InputStream input) throws java.io.IOException {
+    try (InputStream in = input; ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+      byte[] buffer = new byte[16 * 1024];
+      int read;
+      while ((read = in.read(buffer)) != -1) {
+        out.write(buffer, 0, read);
+        if (out.size() > MAX_IMAGE_BYTES) return null;
+      }
+      return out.toByteArray();
+    }
+  }
+
+  /** The largest power of two that keeps the longest side at or above {@code maxSide}. */
+  static int sampleSize(int width, int height, int maxSide) {
+    int sample = 1;
+    while (Math.max(width, height) / (sample * 2) >= maxSide) sample *= 2;
+    return sample;
+  }
+}

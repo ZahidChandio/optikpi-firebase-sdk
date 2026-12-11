@@ -1,0 +1,81 @@
+# OptiKPI push SDK: Java Android
+
+Draws OptiKPI pushes (text, picture, banner, up to 3 action buttons), opens their target on tap,
+and reports impression and click. Payload: [`../contract/push-payload.md`](../contract/push-payload.md).
+
+Package `com.optikpi.push`, minSdk 24, Java 17. Needs Firebase in the app
+(`google-services.json` and the `com.google.gms.google-services` plugin).
+
+## Add it
+
+Include the module, pinned to a release tag or commit (for example as a git submodule):
+
+```kotlin
+// settings.gradle.kts
+include(":optikpi-push")
+project(":optikpi-push").projectDir = file("third_party/optikpi-firebase-sdk/java-android/library")
+
+// app/build.gradle.kts
+dependencies { implementation(project(":optikpi-push")) }
+```
+
+## Integrate
+
+**1. Application.onCreate**: pushes can arrive before any activity starts.
+
+```java
+OptikpiPush.init(this, new OptikpiPush.Config.Builder()
+    .trackUrl("https://your-site.example/api/push/track")  // your server, step 4
+    .smallIcon(R.drawable.ic_stat_notification)           // white on transparent
+    .launchActivity(MainActivity.class)                   // defaults to the launcher activity
+    .appLinks(Map.of("deposit", "/wallet/deposit"))       // app://deposit button links
+    .customActionRoutes(Map.of("wallet", "/wallet"))      // custom button actions
+    .onOpen((activity, target) -> router.open(activity, target))  // a path or an http(s) URL
+    .onNewToken(token -> sendTokenToYourServer(token))
+    .build());
+```
+
+Without `onOpen`, http(s) targets open in the browser and paths do nothing.
+
+**2. The launch activity**, in `onCreate` and `onNewIntent`:
+
+```java
+OptikpiPush.handleIntent(this, getIntent());
+```
+
+**3. After login**, ask for `POST_NOTIFICATIONS` (Android 13+), then send the token to your server:
+
+```java
+OptikpiPush.getToken(token -> { if (token != null) sendTokenToYourServer(token); });
+```
+
+**4. Your server** saves the token as the player's `android_push_token` in the customer profile
+it sends OptiKPI (and clears it on logout), and serves `trackUrl`: it forwards the JSON body to
+OptiKPI's ingest URL with `Authorization: Bearer <ingest token>`. The token stays on the server.
+Use `trackingHeaders(data -> Map.of(...))` to add headers your endpoint needs.
+
+### Already have a FirebaseMessagingService?
+
+Only one service gets FCM messages. Remove the SDK's and call it from yours:
+
+```xml
+<service android:name="com.optikpi.push.OptikpiPushMessagingService" tools:node="remove" />
+```
+
+```java
+@Override public void onMessageReceived(RemoteMessage message) { OptikpiPush.handleMessage(this, message); }
+@Override public void onNewToken(String token) { OptikpiPush.handleNewToken(token); }
+```
+
+## Not in 0.1
+
+Timer, progress-bar, carousel and banner-overlay pushes are drawn as plain pushes (a carousel
+shows its first image as the banner).
+
+## Build and test
+
+JDK 17 or 21:
+
+```bash
+./gradlew :library:testDebugUnitTest :library:assembleRelease
+```

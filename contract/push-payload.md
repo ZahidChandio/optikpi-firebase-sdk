@@ -1,7 +1,7 @@
 # OptiKPI push payload
 
 What OptiKPI sends through Firebase Cloud Messaging (FCM), and what every OptiKPI push SDK
-(web today; Flutter and Java Android to follow) reads. FCM `data` values are always **strings**:
+(web and Java Android; Flutter to follow) reads. FCM `data` values are always **strings**:
 arrays and objects arrive JSON-encoded.
 
 ## Message shape
@@ -15,20 +15,22 @@ arrays and objects arrive JSON-encoded.
 
 | Field | Meaning |
 |---|---|
-| `title`, `body` | Text, on data-only pushes. |
+| `title`, `body` | Text, on data-only pushes. Android also reads `message` (before `body`). |
+| `supplemental` | Android: an extra line under the body, except on `type: betting` pushes (there it's a page path). |
 | `imageUrl` (or `image`) | The push's picture, shown as the notification **icon**. |
 | `bannerImageUrl` | The large banner image (Chrome/Edge show it expanded; Safari ignores it). |
 | `carousel` | JSON string `{"transition": …, "images": ["https://…", …]}`. Web shows the first http(s) image. |
 | `buttons` | JSON string, array of buttons (below). Browsers show at most `Notification.maxActions` (often 2; Safari 0). |
 | `url` | Where a tap goes. A path on the operator's site or an http(s) URL. |
 | `clickLink` | OptiKPI's campaign redirect link (data-only pushes). It records the click itself. |
-| `analyticsLabel` (or `analytics_label`, `trackingId`) | The tracking ID sent with impression and click. |
+| `ctaLink` | Older name of `clickLink` (Android). |
+| `analyticsLabel` (or `analytics_label`, `trackingId`; Android also `notification_id`) | The tracking ID sent with impression and click. |
 
 `fcmOptions.link` (web) is the same campaign redirect as `clickLink`, on normal pushes.
 
-**Tap target**, first one present: `data.url`, `data.click_action`, `fcmOptions.link`,
-`data.clickLink`, the first URL in the body, else the SDK's `defaultPath`. Sender typos like
-`https//host` are fixed.
+**Tap target**, first one present: `data.url`, `data.click_action`, `fcmOptions.link` (web),
+`data.clickLink`, `data.ctaLink` (Android). Web then tries the first URL in the body, else its
+`defaultPath`, and fixes sender typos like `https//host`; Android just opens the app.
 
 ## Buttons
 
@@ -42,7 +44,7 @@ arrays and objects arrive JSON-encoded.
 ```
 
 Same action contract as in-app pop-up buttons. Entries without a label or with an unknown `type`
-are dropped.
+are dropped. Android shows at most 3.
 
 | `type` | Target |
 |---|---|
@@ -62,7 +64,10 @@ POST <trackUrl>
 
 - **impression**: when the push is shown.
 - **click**: on a tap or a non-dismiss button, **except** when the tap opens the campaign redirect
-  link (`clickLink` / `fcmOptions.link`): OptiKPI already counted that click.
+  link (`clickLink`, `ctaLink`, `fcmOptions.link`): OptiKPI already counted that click. A button
+  other than `dismiss` always counts as a click.
+- Android also sends the impression when a push it didn't draw (Android drew it in the
+  background) is tapped.
 
 `trackUrl` is the **operator's** server, which forwards the body to OptiKPI's ingest URL with its
 ingest token (`Authorization: Bearer …`). The token must stay server-side, so the SDK never calls
