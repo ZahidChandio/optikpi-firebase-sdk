@@ -10,6 +10,7 @@ import android.util.Log;
 import androidx.annotation.DrawableRes;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.app.NotificationManagerCompat;
 
 import com.google.firebase.messaging.FirebaseMessaging;
 import com.google.firebase.messaging.RemoteMessage;
@@ -171,9 +172,13 @@ public final class OptikpiPush {
     Map<String, String> data = consumePushData(intent);
     if (data == null) return false;
     int buttonIndex = intent.getIntExtra(EXTRA_BUTTON_INDEX, -1);
+    int notificationId = intent.getIntExtra(DismissReceiver.EXTRA_NOTIFICATION_ID, -1);
     intent.removeExtra(EXTRA_BUTTON_INDEX);
+    intent.removeExtra(DismissReceiver.EXTRA_NOTIFICATION_ID);
 
     Context appContext = activity.getApplicationContext();
+    // Android closes a notification on a tap of its body (auto-cancel), not of its buttons.
+    if (notificationId != -1) NotificationManagerCompat.from(appContext).cancel(notificationId);
     // A push Android drew itself never reached handleMessage: record its impression now.
     PushTracker.track(appContext, data, PushTracker.IMPRESSION);
 

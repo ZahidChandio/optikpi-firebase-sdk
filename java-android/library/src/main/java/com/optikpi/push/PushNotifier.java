@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.os.Build;
+import android.service.notification.StatusBarNotification;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
@@ -114,9 +115,19 @@ final class PushNotifier {
     if (banner != null) {
       builder.setStyle(new NotificationCompat.BigPictureStyle().bigPicture(banner).setSummaryText(body));
     }
-    // The update replaces the posted push silently.
-    post(manager, id, builder.setOnlyAlertOnce(true));
+    // A push the player already tapped or dismissed stays gone; otherwise the update replaces it
+    // silently.
+    if (isActive(context, id)) post(manager, id, builder.setOnlyAlertOnce(true));
     return true;
+  }
+
+  private static boolean isActive(Context context, int id) {
+    NotificationManager manager = context.getSystemService(NotificationManager.class);
+    if (manager == null) return false;
+    for (StatusBarNotification active : manager.getActiveNotifications()) {
+      if (active.getId() == id) return true;
+    }
+    return false;
   }
 
   @SuppressWarnings("MissingPermission") // Checked through areNotificationsEnabled.
