@@ -69,6 +69,27 @@ async function registerServiceWorker(path) {
   return registration;
 }
 
+function urlBase64ToBytes(value) {
+  const base64 = (value + "=".repeat((4 - (value.length % 4)) % 4)).replace(/-/g, "+").replace(/_/g, "/");
+  return Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+}
+
+/**
+ * Firebase's getToken reuses the browser's push subscription as it is. One made with another key
+ * (e.g. by the earlier VAPID SDK at the same scope) can't receive Firebase's pushes, so it's
+ * removed and getToken makes a new one.
+ */
+async function dropSubscriptionWithOtherKey(registration, vapidKey) {
+  const subscription = await registration.pushManager.getSubscription();
+  const currentKey = subscription?.options?.applicationServerKey;
+  if (!currentKey) return;
+  const current = new Uint8Array(currentKey);
+  const wanted = urlBase64ToBytes(vapidKey);
+  const isSameKey =
+    current.length === wanted.length && current.every((byte, index) => byte === wanted[index]);
+  if (!isSameKey) await subscription.unsubscribe();
+}
+
 /** One-time setup: Firebase app, service worker, foreground handling. */
 async function setUp({ firebaseConfig, serviceWorkerPath }) {
   if (!(await isSupported())) {
@@ -124,6 +145,7 @@ export async function initOptikpiPush({
     throw new Error("Notification permission was not granted.");
   }
   const { messaging, registration } = await setUpPromise;
+  await dropSubscriptionWithOtherKey(registration, vapidKey);
   const token = await getToken(messaging, { vapidKey, serviceWorkerRegistration: registration });
   if (!token) {
     throw new Error("No FCM token returned. Check the Firebase config and VAPID key.");
