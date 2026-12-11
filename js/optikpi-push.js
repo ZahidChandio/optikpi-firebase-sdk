@@ -91,7 +91,8 @@ async function setUp({ firebaseConfig, serviceWorkerPath }) {
 }
 
 /**
- * Call after login. Resolves with the player's current FCM token; rejects when push is
+ * Call after login, or from a tap on an "enable notifications" button (Safari and iOS only
+ * show the permission prompt during a tap). Resolves with the player's current FCM token; rejects when push is
  * unsupported or the player declines. Setup runs once; every call asks Firebase for the token
  * again, so a token the browser rotated (e.g. permission revoked and granted again) is replaced.
  * @param {{ firebaseConfig: object, vapidKey: string, serviceWorkerPath?: string }} options
@@ -102,18 +103,25 @@ export async function initOptikpiPush({
   vapidKey,
   serviceWorkerPath = "/firebase-messaging-sw.js",
 }) {
+  if (typeof Notification === "undefined" || typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
+    throw new Error("This browser does not support web push.");
+  }
+  // Ask before any await: Safari and iOS only show the prompt during the player's tap, and setup
+  // (downloads, worker install) can outlast it.
+  const permission = Notification.requestPermission();
   listenForNotificationClicks();
   if (!setUpPromise) {
     setUpPromise = setUp({ firebaseConfig, serviceWorkerPath }).catch((error) => {
       setUpPromise = null;
       throw error;
     });
+    // A denied prompt returns before awaiting setup: keep its failure from going unhandled.
+    setUpPromise.catch(() => {});
   }
-  const { messaging, registration } = await setUpPromise;
-
-  if ((await Notification.requestPermission()) !== "granted") {
+  if ((await permission) !== "granted") {
     throw new Error("Notification permission was not granted.");
   }
+  const { messaging, registration } = await setUpPromise;
   const token = await getToken(messaging, { vapidKey, serviceWorkerRegistration: registration });
   if (!token) {
     throw new Error("No FCM token returned. Check the Firebase config and VAPID key.");
