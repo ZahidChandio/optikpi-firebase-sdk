@@ -265,6 +265,7 @@
           title: button.label,
         })),
         data: {
+          optikpi: true,
           url: resolveNotificationUrl(getUrlFromPayload(payload), origin()),
           trackingId: trackingId || "",
           trackClick: shouldTrackPushClick(payload),
@@ -321,12 +322,14 @@
   }
 
   /**
-   * What a tap on a notification opens and tracks. Ours carry `url`, `trackingId` and
-   * `trackClick`; one Firebase drew itself keeps the push under `FCM_MSG`.
+   * What a tap on a notification opens and tracks, or null for one that isn't a push (the host's
+   * own notifications). Ours carry `optikpi`, `url`, `trackingId` and `trackClick`; one Firebase
+   * drew itself keeps the push under `FCM_MSG`.
    */
   function tapDetails(notificationData, origin) {
     const firebasePayload = notificationData?.FCM_MSG;
     if (!firebasePayload) {
+      if (!notificationData?.optikpi) return null;
       return {
         url: notificationData?.url,
         trackingId: notificationData?.trackingId || null,
@@ -342,6 +345,9 @@
 
   function onNotificationClick(event) {
     const data = event.notification.data ?? {};
+    const tap = tapDetails(data, origin());
+    // Another notification of this worker (the host's own): leave it to the host's handler.
+    if (!tap) return;
     // Firebase's own click handler only opens `fcmOptions.link` and tracks nothing. This handler is
     // added before Firebase's, so it takes over Firebase-drawn notifications too.
     if (data.FCM_MSG) event.stopImmediatePropagation();
@@ -351,7 +357,6 @@
       event.waitUntil(handleButton(data, event.action));
       return;
     }
-    const tap = tapDetails(data, origin());
     event.waitUntil(
       Promise.all([
         openNotificationUrl(tap.url, tap.trackingId),
