@@ -6,6 +6,7 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.os.Build;
@@ -29,7 +30,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /** Draws a push on channel {@link #CHANNEL_ID}, with its picture, banner and buttons. */
 final class PushNotifier {
@@ -45,7 +45,8 @@ final class PushNotifier {
   private static final int MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
   private static final ExecutorService IMAGE_EXECUTOR = Executors.newCachedThreadPool();
-  private static final AtomicInteger NEXT_ID = new AtomicInteger((int) (System.currentTimeMillis() / 1000));
+  private static final String PREFS = "optikpi_push";
+  private static final String KEY_LAST_ID = "last_notification_id";
 
   private PushNotifier() {}
 
@@ -72,11 +73,11 @@ final class PushNotifier {
       @Nullable String imageUrl,
       @NonNull Map<String, String> data) {
     NotificationManagerCompat manager = NotificationManagerCompat.from(context);
-    if (!manager.areNotificationsEnabled()) return false;
+    if (!canShow(context, manager)) return false;
     ensureChannel(context);
 
     OptikpiPush.Config config = OptikpiPush.config();
-    int id = NEXT_ID.incrementAndGet();
+    int id = nextId(context);
     String payload = new JSONObject(data).toString();
 
     NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_ID)
@@ -119,6 +120,27 @@ final class PushNotifier {
     // silently.
     if (isActive(context, id)) post(manager, id, builder.setOnlyAlertOnce(true));
     return true;
+  }
+
+  /** Notifications allowed for the app and not turned off for this channel. */
+  private static boolean canShow(Context context, NotificationManagerCompat manager) {
+    if (!manager.areNotificationsEnabled()) return false;
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true;
+    NotificationManager system = context.getSystemService(NotificationManager.class);
+    NotificationChannel channel = system == null ? null : system.getNotificationChannel(CHANNEL_ID);
+    return channel == null || channel.getImportance() != NotificationManager.IMPORTANCE_NONE;
+  }
+
+  /**
+   * A notification id no other of this app's pushes has. Saved, so ids stay unique after Android
+   * restarts the process while earlier pushes are still showing.
+   */
+  private static synchronized int nextId(Context context) {
+    SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    // Kept below 2^29: the id is multiplied by 4 for the buttons' request codes.
+    int id = (prefs.getInt(KEY_LAST_ID, 0) + 1) % (1 << 29);
+    prefs.edit().putInt(KEY_LAST_ID, id).commit();
+    return id;
   }
 
   private static boolean isActive(Context context, int id) {
