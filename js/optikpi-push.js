@@ -13,7 +13,7 @@ import { getApps, initializeApp } from "firebase/app";
 import { getMessaging, getToken, isSupported, onMessage } from "firebase/messaging";
 
 const FIREBASE_APP_NAME = "optikpi-push";
-let initPromise = null;
+let setUpPromise = null;
 let isClickListenerAdded = false;
 let navigateOnClick = defaultNavigate;
 
@@ -67,12 +67,10 @@ async function registerServiceWorker(path) {
   return registration;
 }
 
-async function initialize({ firebaseConfig, vapidKey, serviceWorkerPath }) {
+/** One-time setup: Firebase app, service worker, foreground handling. */
+async function setUp({ firebaseConfig, serviceWorkerPath }) {
   if (!(await isSupported())) {
     throw new Error("This browser does not support web push.");
-  }
-  if ((await Notification.requestPermission()) !== "granted") {
-    throw new Error("Notification permission was not granted.");
   }
 
   // Its own app: a page's own Firebase app may belong to another project, whose token OptiKPI
@@ -83,37 +81,42 @@ async function initialize({ firebaseConfig, vapidKey, serviceWorkerPath }) {
   const messaging = getMessaging(app);
   const registration = await registerServiceWorker(serviceWorkerPath);
 
-  const token = await getToken(messaging, { vapidKey, serviceWorkerRegistration: registration });
-  if (!token) {
-    throw new Error("No FCM token returned. Check the Firebase config and VAPID key.");
-  }
-
   // Only the service worker's notifications can have action buttons, so it draws foreground
   // pushes too, and its click handler covers both.
   onMessage(messaging, (payload) => {
     registration.active?.postMessage({ type: "OPTIKPI_SHOW_PUSH", payload });
   });
 
-  return token;
+  return { messaging, registration };
 }
 
 /**
- * Call after login. Resolves with the FCM token; rejects when push is unsupported or the player
- * declines. Safe to call more than once: later calls reuse the first result.
+ * Call after login. Resolves with the player's current FCM token; rejects when push is
+ * unsupported or the player declines. Setup runs once; every call asks Firebase for the token
+ * again, so a token the browser rotated (e.g. permission revoked and granted again) is replaced.
  * @param {{ firebaseConfig: object, vapidKey: string, serviceWorkerPath?: string }} options
  * @returns {Promise<string>}
  */
-export function initOptikpiPush({
+export async function initOptikpiPush({
   firebaseConfig,
   vapidKey,
   serviceWorkerPath = "/firebase-messaging-sw.js",
 }) {
   listenForNotificationClicks();
-  if (!initPromise) {
-    initPromise = initialize({ firebaseConfig, vapidKey, serviceWorkerPath }).catch((error) => {
-      initPromise = null;
+  if (!setUpPromise) {
+    setUpPromise = setUp({ firebaseConfig, serviceWorkerPath }).catch((error) => {
+      setUpPromise = null;
       throw error;
     });
   }
-  return initPromise;
+  const { messaging, registration } = await setUpPromise;
+
+  if ((await Notification.requestPermission()) !== "granted") {
+    throw new Error("Notification permission was not granted.");
+  }
+  const token = await getToken(messaging, { vapidKey, serviceWorkerRegistration: registration });
+  if (!token) {
+    throw new Error("No FCM token returned. Check the Firebase config and VAPID key.");
+  }
+  return token;
 }
