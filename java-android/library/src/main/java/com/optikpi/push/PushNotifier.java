@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.net.Uri;
 import android.os.Build;
 import android.service.notification.StatusBarNotification;
 import android.util.Log;
@@ -84,7 +85,8 @@ final class PushNotifier {
     String payload = new JSONObject(data).toString();
 
     NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_ID)
-        .setSmallIcon(config.smallIcon != 0 ? config.smallIcon : context.getApplicationInfo().icon)
+        // Not the app icon: Android 8.0 rejects an adaptive launcher icon here.
+        .setSmallIcon(config.smallIcon != 0 ? config.smallIcon : R.drawable.optikpi_push_ic_notification)
         .setContentTitle(title)
         .setContentText(body)
         .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -180,6 +182,7 @@ final class PushNotifier {
   private static PendingIntent openIntent(
       Context context, OptikpiPush.Config config, String payload, int buttonIndex, int notificationId) {
     Intent intent = launchIntent(context, config.launchActivity)
+        .setData(intentId(notificationId, buttonIndex))
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
         .putExtra(OptikpiPush.EXTRA_PAYLOAD, payload)
         .putExtra(OptikpiPush.EXTRA_BUTTON_INDEX, buttonIndex)
@@ -188,6 +191,16 @@ final class PushNotifier {
     int requestCode = notificationId * 4 + buttonIndex + 1;
     return PendingIntent.getActivity(
         context, requestCode, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+  }
+
+  static final String INTENT_SCHEME = "optikpi-push";
+
+  /**
+   * Makes the SDK's PendingIntents distinct from the app's own: Android ignores extras when it
+   * matches them, so an app intent with the same request code would otherwise share one.
+   */
+  static Uri intentId(int notificationId, int buttonIndex) {
+    return Uri.parse(INTENT_SCHEME + "://notification/" + notificationId + "/" + buttonIndex);
   }
 
   private static Intent launchIntent(Context context, @Nullable Class<? extends Activity> activity) {

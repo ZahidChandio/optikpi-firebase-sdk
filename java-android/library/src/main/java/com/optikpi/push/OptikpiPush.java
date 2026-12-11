@@ -190,6 +190,10 @@ public final class OptikpiPush {
     int notificationId = intent.getIntExtra(DismissReceiver.EXTRA_NOTIFICATION_ID, -1);
     intent.removeExtra(EXTRA_BUTTON_INDEX);
     intent.removeExtra(DismissReceiver.EXTRA_NOTIFICATION_ID);
+    // The SDK's own data URI (PushNotifier.intentId) isn't a link for the app to open.
+    if (intent.getData() != null && PushNotifier.INTENT_SCHEME.equals(intent.getData().getScheme())) {
+      intent.setData(null);
+    }
 
     Context appContext = activity.getApplicationContext();
     // Android closes a notification on a tap of its body (auto-cancel), not of its buttons.

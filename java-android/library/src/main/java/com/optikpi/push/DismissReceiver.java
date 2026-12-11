@@ -13,6 +13,7 @@ public final class DismissReceiver extends BroadcastReceiver {
 
   static PendingIntent intent(Context context, int notificationId) {
     Intent intent = new Intent(context, DismissReceiver.class)
+        .setData(PushNotifier.intentId(notificationId, -2))
         .putExtra(EXTRA_NOTIFICATION_ID, notificationId);
     return PendingIntent.getBroadcast(
         context, notificationId, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
