@@ -211,13 +211,30 @@
     return root.location.origin;
   }
 
+  /** Short: the click's permission to open a window must still hold for the fallback. */
+  const PAGE_REPLY_TIMEOUT_MS = 500;
+
+  /** Sends `message` to the tab; true once its page SDK replies that it handled it. */
+  function postAndWaitForReply(client, message) {
+    return new Promise((resolve) => {
+      const channel = new MessageChannel();
+      const timer = setTimeout(() => resolve(false), PAGE_REPLY_TIMEOUT_MS);
+      channel.port1.onmessage = () => {
+        clearTimeout(timer);
+        resolve(true);
+      };
+      client.postMessage(message, [channel.port2]);
+    });
+  }
+
   async function openNotificationUrl(targetUrl, trackingId) {
     const absoluteUrl = resolveNotificationUrl(targetUrl, origin());
     if (new URL(absoluteUrl).origin !== origin()) {
       return root.clients.openWindow(absoluteUrl);
     }
 
-    // An open tab of the site navigates itself (the page SDK listens for this message).
+    // An open tab of the site navigates itself with its router (the page SDK answers the
+    // message). A tab without the SDK's listener doesn't answer: navigate it from here instead.
     try {
       const windowClients = await root.clients.matchAll({
         type: "window",
@@ -228,12 +245,14 @@
       );
       if (client) {
         await client.focus();
-        client.postMessage({
+        const isHandledByPage = await postAndWaitForReply(client, {
           type: "OPTIKPI_NOTIFICATION_CLICK",
           url: absoluteUrl,
           trackingId: trackingId || null,
         });
-        return;
+        if (isHandledByPage) return;
+        // navigate() only works for a tab this worker controls; it throws for others.
+        if (await client.navigate(absoluteUrl).catch(() => null)) return;
       }
     } catch (error) {
       console.warn("[OptikpiPush] Failed to focus an open tab:", error);

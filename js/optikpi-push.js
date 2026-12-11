@@ -36,6 +36,8 @@ export function listenForNotificationClicks(navigate) {
   navigator.serviceWorker.addEventListener("message", (event) => {
     if (event.data?.type === "OPTIKPI_NOTIFICATION_CLICK" && event.data.url) {
       navigateOnClick(event.data.url, event.data.trackingId ?? null);
+      // Tells the service worker this tab handled it; otherwise it navigates the tab itself.
+      event.ports[0]?.postMessage("handled");
     }
   });
 }
