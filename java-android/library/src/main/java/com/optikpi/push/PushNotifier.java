@@ -24,6 +24,10 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /** Draws a push on channel {@link #CHANNEL_ID}, with its picture, banner and buttons. */
@@ -34,12 +38,12 @@ final class PushNotifier {
   private static final int MAX_ICON_SIDE = 256;
   /** The banner fills the expanded notification's width. */
   private static final int MAX_BANNER_SIDE = 1024;
-  private static final int ICON_TIMEOUT_MS = 8_000;
-  /** Fits Android's ~20s window for handling an FCM message, with room for the icon. */
-  private static final int BANNER_TIMEOUT_MS = 15_000;
+  /** Both images together; well inside the ~20s Android gives a service to handle an FCM message. */
+  static final int IMAGE_DEADLINE_MS = 12_000;
   /** Big enough for a ~1MB banner; anything larger is skipped. */
   private static final int MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
+  private static final ExecutorService IMAGE_EXECUTOR = Executors.newCachedThreadPool();
   private static final AtomicInteger NEXT_ID = new AtomicInteger((int) (System.currentTimeMillis() / 1000));
 
   private PushNotifier() {}
@@ -56,8 +60,10 @@ final class PushNotifier {
     manager.createNotificationChannel(channel);
   }
 
-  /** Posts the push; false when it couldn't be shown (notifications off or not allowed). */
-  @SuppressWarnings("MissingPermission") // Checked through areNotificationsEnabled.
+  /**
+   * Posts the push, then adds its picture and banner when they load in time. False when it
+   * couldn't be shown (notifications off or not allowed). Blocking: up to {@link #IMAGE_DEADLINE_MS}.
+   */
   static boolean show(
       @NonNull Context context,
       @Nullable String title,
@@ -80,16 +86,7 @@ final class PushNotifier {
         .setAutoCancel(true)
         .setContentIntent(openIntent(context, config, payload, -1, id));
 
-    Bitmap icon = download(imageUrl, MAX_ICON_SIDE, ICON_TIMEOUT_MS);
-    Bitmap banner = download(PushPayload.bannerUrl(data), MAX_BANNER_SIDE, BANNER_TIMEOUT_MS);
-    if (icon != null) builder.setLargeIcon(icon);
-    if (banner != null) {
-      builder.setStyle(new NotificationCompat.BigPictureStyle()
-          .bigPicture(banner)
-          .setSummaryText(body));
-    } else if (body != null) {
-      builder.setStyle(new NotificationCompat.BigTextStyle().bigText(body));
-    }
+    if (body != null) builder.setStyle(new NotificationCompat.BigTextStyle().bigText(body));
 
     List<PushPayload.Button> buttons = PushPayload.buttons(data);
     for (int index = 0; index < buttons.size(); index++) {
@@ -100,12 +97,46 @@ final class PushNotifier {
       builder.addAction(0, button.label, action);
     }
 
+    // Post the text first: a slow image host then costs only the images, never the push.
+    if (!post(manager, id, builder)) return false;
+
+    String bannerUrl = PushPayload.bannerUrl(data);
+    if (imageUrl == null && bannerUrl == null) return true;
+    // Both at once, under one deadline that fits FCM's time limit for handling a message.
+    long deadline = System.currentTimeMillis() + IMAGE_DEADLINE_MS;
+    Future<Bitmap> iconDownload = IMAGE_EXECUTOR.submit(() -> download(imageUrl, MAX_ICON_SIDE));
+    Future<Bitmap> bannerDownload = IMAGE_EXECUTOR.submit(() -> download(bannerUrl, MAX_BANNER_SIDE));
+    Bitmap icon = await(iconDownload, deadline);
+    Bitmap banner = await(bannerDownload, deadline);
+    if (icon == null && banner == null) return true;
+
+    if (icon != null) builder.setLargeIcon(icon);
+    if (banner != null) {
+      builder.setStyle(new NotificationCompat.BigPictureStyle().bigPicture(banner).setSummaryText(body));
+    }
+    // The update replaces the posted push silently.
+    post(manager, id, builder.setOnlyAlertOnce(true));
+    return true;
+  }
+
+  @SuppressWarnings("MissingPermission") // Checked through areNotificationsEnabled.
+  private static boolean post(NotificationManagerCompat manager, int id, NotificationCompat.Builder builder) {
     try {
       manager.notify(id, builder.build());
       return true;
     } catch (SecurityException e) {
       // POST_NOTIFICATIONS revoked between the check and the call.
       return false;
+    }
+  }
+
+  @Nullable
+  private static Bitmap await(Future<Bitmap> download, long deadline) {
+    try {
+      return download.get(Math.max(0, deadline - System.currentTimeMillis()), TimeUnit.MILLISECONDS);
+    } catch (Exception e) {
+      download.cancel(true);
+      return null;
     }
   }
 
@@ -130,13 +161,13 @@ final class PushNotifier {
 
   /** The image scaled to at most {@code maxSide}, or null when it can't be fetched in time. */
   @Nullable
-  private static Bitmap download(@Nullable String url, int maxSide, int timeoutMs) {
+  private static Bitmap download(@Nullable String url, int maxSide) {
     if (url == null) return null;
     HttpURLConnection connection = null;
     try {
       connection = (HttpURLConnection) new URL(url).openConnection();
-      connection.setConnectTimeout(timeoutMs);
-      connection.setReadTimeout(timeoutMs);
+      connection.setConnectTimeout(IMAGE_DEADLINE_MS);
+      connection.setReadTimeout(IMAGE_DEADLINE_MS);
       if (connection.getResponseCode() != HttpURLConnection.HTTP_OK) return null;
       byte[] bytes = readAll(connection.getInputStream());
       if (bytes == null) return null;

@@ -12,6 +12,7 @@
 import { getApps, initializeApp } from "firebase/app";
 import { getMessaging, getToken, isSupported, onMessage } from "firebase/messaging";
 
+const FIREBASE_APP_NAME = "optikpi-push";
 let initPromise = null;
 let isClickListenerAdded = false;
 let navigateOnClick = defaultNavigate;
@@ -74,7 +75,11 @@ async function initialize({ firebaseConfig, vapidKey, serviceWorkerPath }) {
     throw new Error("Notification permission was not granted.");
   }
 
-  const app = getApps()[0] ?? initializeApp(firebaseConfig);
+  // Its own app: a page's own Firebase app may belong to another project, whose token OptiKPI
+  // couldn't send to.
+  const app =
+    getApps().find((existing) => existing.name === FIREBASE_APP_NAME) ??
+    initializeApp(firebaseConfig, FIREBASE_APP_NAME);
   const messaging = getMessaging(app);
   const registration = await registerServiceWorker(serviceWorkerPath);
 

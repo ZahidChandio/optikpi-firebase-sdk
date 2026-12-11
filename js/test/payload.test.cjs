@@ -92,3 +92,14 @@ test("a tap on a notification Firebase drew itself still opens data.url and trac
   const drawnBySdk = { url: `${ORIGIN}/a`, trackingId: "t3", trackClick: true };
   assert.deepEqual(plain(sw.tapDetails(drawnBySdk, ORIGIN)), drawnBySdk);
 });
+
+test("a normal push is redrawn when Firebase's copy would miss its buttons or images", () => {
+  const notification = { title: "Hi" };
+  assert.equal(sw.isFullyDrawnByFirebase({ notification, data: {} }), true);
+  assert.equal(sw.isFullyDrawnByFirebase({ notification, data: { imageUrl: "https://img/a.png" } }), false);
+  assert.equal(sw.isFullyDrawnByFirebase({ notification, data: { bannerImageUrl: "https://img/b.png" } }), false);
+  assert.equal(
+    sw.isFullyDrawnByFirebase({ notification, data: { buttons: JSON.stringify([{ label: "Go", action: { type: "url", value: "https://x.example" } }]) } }),
+    false
+  );
+});

@@ -37,10 +37,20 @@ OptikpiPush.init(this, new OptikpiPush.Config.Builder()
 
 Without `onOpen`, http(s) targets open in the browser and paths do nothing.
 
-**2. The launch activity**, in `onCreate` and `onNewIntent`:
+**2. The launch activity** hands every intent to the SDK. A tap while the activity is open
+arrives in `onNewIntent`, where `getIntent()` is still the old intent: pass the new one.
 
 ```java
-OptikpiPush.handleIntent(this, getIntent());
+@Override protected void onCreate(Bundle savedInstanceState) {
+  super.onCreate(savedInstanceState);
+  OptikpiPush.handleIntent(this, getIntent());
+}
+
+@Override protected void onNewIntent(Intent intent) {
+  super.onNewIntent(intent);
+  setIntent(intent);
+  OptikpiPush.handleIntent(this, intent);
+}
 ```
 
 **3. After login**, ask for `POST_NOTIFICATIONS` (Android 13+), then send the token to your server:

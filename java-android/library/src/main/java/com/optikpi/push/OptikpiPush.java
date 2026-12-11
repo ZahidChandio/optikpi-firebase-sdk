@@ -162,7 +162,8 @@ public final class OptikpiPush {
   }
 
   /**
-   * Call from the launch activity's onCreate and onNewIntent. Returns true when the intent was
+   * Call from the launch activity's onCreate (with getIntent()) and onNewIntent (with its
+   * intent, after setIntent). Returns true when the intent was
    * a push tap (then handled: tracked and its target opened).
    */
   public static boolean handleIntent(@NonNull Activity activity, @Nullable Intent intent) {

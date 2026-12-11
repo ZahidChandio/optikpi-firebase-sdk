@@ -283,12 +283,23 @@
     );
   }
 
+  /**
+   * Whether Firebase's own copy of a push with a `notification` block shows all of it. It draws
+   * only the notification fields: no buttons, carousel, or the SDK's `data` images.
+   */
+  function isFullyDrawnByFirebase(payload) {
+    const data = payload.data;
+    return (
+      readPushButtons(data).length === 0 &&
+      !firstCarouselImage(data) &&
+      !data?.imageUrl &&
+      !data?.image &&
+      !data?.bannerImageUrl
+    );
+  }
+
   function onBackgroundMessage(payload) {
-    // With a `notification` block Firebase already draws the push. Only one with buttons or a
-    // carousel is redrawn here, since Firebase's copy has neither.
-    const isFullyDrawnByFirebase =
-      readPushButtons(payload.data).length === 0 && !firstCarouselImage(payload.data);
-    if (payload.notification && isFullyDrawnByFirebase) {
+    if (payload.notification && isFullyDrawnByFirebase(payload)) {
       return sendTrackEvent(getTrackingIdFromPayload(payload), "impression");
     }
     if (!payload.notification) return showPush(payload);
@@ -393,6 +404,7 @@
     getTrackingIdFromPayload,
     firstCarouselImage,
     tapDetails,
+    isFullyDrawnByFirebase,
   };
   root.OptikpiPushSW = api;
   if (typeof module !== "undefined") module.exports = api;
