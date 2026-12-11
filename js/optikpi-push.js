@@ -1,0 +1,114 @@
+/*
+ * OptiKPI web push: page side (ES module; needs the `firebase` npm package).
+ *
+ *   import { initOptikpiPush } from "@optikpi/push-web";
+ *   const token = await initOptikpiPush({ firebaseConfig, vapidKey });
+ *   // Send `token` to your server, which adds it to the player's OptiKPI profile.
+ *
+ * Asks for notification permission, registers the service worker (see optikpi-push-sw.js),
+ * returns the player's FCM token, and hands foreground pushes to the service worker so they look
+ * the same as background ones.
+ */
+import { getApps, initializeApp } from "firebase/app";
+import { getMessaging, getToken, isSupported, onMessage } from "firebase/messaging";
+
+let initPromise = null;
+let isClickListenerAdded = false;
+let navigateOnClick = defaultNavigate;
+
+function defaultNavigate(url) {
+  window.focus();
+  window.location.assign(url);
+}
+
+/**
+ * Lets a tap on a push navigate an already-open tab. Call it on every page load (also for
+ * logged-out players), not only where you call initOptikpiPush.
+ * @param {(url: string, trackingId: string | null) => void} [navigate] e.g. your router's push.
+ */
+export function listenForNotificationClicks(navigate) {
+  if (navigate) navigateOnClick = navigate;
+  if (isClickListenerAdded || typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
+    return;
+  }
+  isClickListenerAdded = true;
+  navigator.serviceWorker.addEventListener("message", (event) => {
+    if (event.data?.type === "OPTIKPI_NOTIFICATION_CLICK" && event.data.url) {
+      navigateOnClick(event.data.url, event.data.trackingId ?? null);
+    }
+  });
+}
+
+/** Registers the worker and, when an update is waiting, activates it (the page then reloads). */
+async function registerServiceWorker(path) {
+  const registration = await navigator.serviceWorker.register(path);
+
+  if (registration.waiting && navigator.serviceWorker.controller) {
+    navigator.serviceWorker.addEventListener("controllerchange", () => window.location.reload(), {
+      once: true,
+    });
+    registration.waiting.postMessage({ type: "SKIP_WAITING" });
+  }
+
+  const installingWorker = registration.installing || registration.waiting;
+  if (installingWorker) {
+    await new Promise((resolve) => {
+      installingWorker.addEventListener("statechange", function onStateChange() {
+        if (installingWorker.state === "activated") {
+          installingWorker.removeEventListener("statechange", onStateChange);
+          resolve();
+        }
+      });
+    });
+  }
+
+  await navigator.serviceWorker.ready;
+  return registration;
+}
+
+async function initialize({ firebaseConfig, vapidKey, serviceWorkerPath }) {
+  if (!(await isSupported())) {
+    throw new Error("This browser does not support web push.");
+  }
+  if ((await Notification.requestPermission()) !== "granted") {
+    throw new Error("Notification permission was not granted.");
+  }
+
+  const app = getApps()[0] ?? initializeApp(firebaseConfig);
+  const messaging = getMessaging(app);
+  const registration = await registerServiceWorker(serviceWorkerPath);
+
+  const token = await getToken(messaging, { vapidKey, serviceWorkerRegistration: registration });
+  if (!token) {
+    throw new Error("No FCM token returned. Check the Firebase config and VAPID key.");
+  }
+
+  // Only the service worker's notifications can have action buttons, so it draws foreground
+  // pushes too, and its click handler covers both.
+  onMessage(messaging, (payload) => {
+    registration.active?.postMessage({ type: "OPTIKPI_SHOW_PUSH", payload });
+  });
+
+  return token;
+}
+
+/**
+ * Call after login. Resolves with the FCM token; rejects when push is unsupported or the player
+ * declines. Safe to call more than once: later calls reuse the first result.
+ * @param {{ firebaseConfig: object, vapidKey: string, serviceWorkerPath?: string }} options
+ * @returns {Promise<string>}
+ */
+export function initOptikpiPush({
+  firebaseConfig,
+  vapidKey,
+  serviceWorkerPath = "/firebase-messaging-sw.js",
+}) {
+  listenForNotificationClicks();
+  if (!initPromise) {
+    initPromise = initialize({ firebaseConfig, vapidKey, serviceWorkerPath }).catch((error) => {
+      initPromise = null;
+      throw error;
+    });
+  }
+  return initPromise;
+}

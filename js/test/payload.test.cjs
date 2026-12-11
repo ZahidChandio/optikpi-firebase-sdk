@@ -1,0 +1,77 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+// The worker is a classic script (importScripts), so load it as one, the way a browser does.
+const context = { URL, JSON, console };
+vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../optikpi-push-sw.js"), "utf8"), context);
+const sw = context.OptikpiPushSW;
+// Objects made inside the vm have another realm's prototypes; compare them as plain JSON.
+const plain = (value) => JSON.parse(JSON.stringify(value));
+
+const ORIGIN = "https://casino.example";
+
+test("readPushButtons decodes the JSON string FCM sends and drops invalid entries", () => {
+  const buttons = sw.readPushButtons({
+    buttons: JSON.stringify([
+      { label: " Deposit ", action: { type: "deeplink", value: "app://deposit" } },
+      { label: "", action: { type: "url", value: "https://x.example" } },
+      { label: "Unknown", action: { type: "launch" } },
+      {
+        label: "Wallet",
+        action: { type: "custom", customData: [{ key: "type", value: "wallet" }, { value: "no key" }] },
+      },
+    ]),
+  });
+  assert.deepEqual(plain(buttons), [
+    { label: "Deposit", type: "deeplink", value: "app://deposit", customData: {} },
+    { label: "Wallet", type: "custom", value: "", customData: { type: "wallet" } },
+  ]);
+  assert.equal(sw.readPushButtons({ buttons: "not json" }).length, 0);
+  assert.equal(sw.readPushButtons(undefined).length, 0);
+});
+
+test("pushButtonTarget maps each action type through the operator's routes", () => {
+  const routes = { appLinks: { deposit: "/wallet/deposit" }, customActionRoutes: { wallet: "/wallet" } };
+  const target = (type, value, customData = {}) =>
+    sw.pushButtonTarget({ type, value, customData }, routes);
+
+  assert.equal(target("deeplink", "app://Deposit"), "/wallet/deposit");
+  assert.equal(target("deeplink", "app://unknown"), null);
+  assert.equal(target("deeplink", "/games"), "/games");
+  assert.equal(target("url", "https://x.example/a"), "https://x.example/a");
+  assert.equal(target("url", "javascript:alert(1)"), null);
+  assert.equal(target("custom", "", { type: "wallet" }), "/wallet");
+  assert.equal(
+    target("custom", "", { type: "openHtmlLink", supplemental: "https://x.example" }),
+    "https://x.example"
+  );
+  assert.equal(target("dismiss", ""), null);
+});
+
+test("resolveNotificationUrl fixes typos and falls back to the default path", () => {
+  assert.equal(sw.resolveNotificationUrl("https//x.example/a", ORIGIN, "/"), "https://x.example/a");
+  assert.equal(sw.resolveNotificationUrl("/games", ORIGIN, "/"), `${ORIGIN}/games`);
+  assert.equal(sw.resolveNotificationUrl(null, ORIGIN, "/home"), `${ORIGIN}/home`);
+});
+
+test("a click is tracked unless the tap opens OptiKPI's own redirect link", () => {
+  const link = "https://optikpi.example/r/abc";
+  assert.equal(sw.shouldTrackPushClick({ fcmOptions: { link } }), false);
+  assert.equal(sw.shouldTrackPushClick({ data: { clickLink: link } }), false);
+  assert.equal(sw.shouldTrackPushClick({ data: { url: "/games", clickLink: link } }), true);
+  assert.equal(sw.shouldTrackPushClick({ data: {} }), true);
+});
+
+test("trackingId and carousel image are read from the data payload", () => {
+  assert.equal(sw.getTrackingIdFromPayload({ data: { analyticsLabel: " t1 " } }), "t1");
+  assert.equal(sw.getTrackingIdFromPayload({ data: { analytics_label: "t2" } }), "t2");
+  assert.equal(sw.getTrackingIdFromPayload({ data: {} }), null);
+  assert.equal(
+    sw.firstCarouselImage({ carousel: JSON.stringify({ images: ["", "ftp://a", "https://img/1.png"] }) }),
+    "https://img/1.png"
+  );
+  assert.equal(sw.firstCarouselImage({ carousel: "broken" }), undefined);
+});
