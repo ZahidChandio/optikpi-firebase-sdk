@@ -10,7 +10,7 @@
  * the same as background ones.
  */
 import { getApps, initializeApp } from "firebase/app";
-import { getMessaging, getToken, isSupported, onMessage } from "firebase/messaging";
+import { getMessaging, getToken, isSupported } from "firebase/messaging";
 
 const FIREBASE_APP_NAME = "optikpi-push";
 let setUpPromise = null;
@@ -23,8 +23,8 @@ function defaultNavigate(url) {
 }
 
 /**
- * Lets a tap on a push navigate an already-open tab. Call it on every page load (also for
- * logged-out players), not only where you call initOptikpiPush.
+ * Call on every page load (also for logged-out players and before initOptikpiPush). It shows
+ * pushes that arrive while the page is open, and lets a tap on a push navigate an open tab.
  * @param {(url: string, trackingId: string | null) => void} [navigate] e.g. your router's push.
  */
 export function listenForNotificationClicks(navigate) {
@@ -34,6 +34,14 @@ export function listenForNotificationClicks(navigate) {
   }
   isClickListenerAdded = true;
   navigator.serviceWorker.addEventListener("message", (event) => {
+    // While a page is visible, Firebase's worker hands it the push instead of drawing it. Send it
+    // back to that worker to draw: only its notifications can have buttons, and its click handler
+    // covers them. Done here, not with Firebase's onMessage, so it works before initOptikpiPush.
+    if (event.data?.isFirebaseMessaging && event.data.messageType === "push-received") {
+      const payload = { ...event.data, messageId: event.data.fcmMessageId };
+      event.source?.postMessage({ type: "OPTIKPI_SHOW_PUSH", payload });
+      return;
+    }
     if (event.data?.type === "OPTIKPI_NOTIFICATION_CLICK" && event.data.url) {
       navigateOnClick(event.data.url, event.data.trackingId ?? null);
       // Tells the service worker this tab handled it; otherwise it navigates the tab itself.
@@ -103,13 +111,6 @@ async function setUp({ firebaseConfig, serviceWorkerPath }) {
     initializeApp(firebaseConfig, FIREBASE_APP_NAME);
   const messaging = getMessaging(app);
   const registration = await registerServiceWorker(serviceWorkerPath);
-
-  // Only the service worker's notifications can have action buttons, so it draws foreground
-  // pushes too, and its click handler covers both.
-  onMessage(messaging, (payload) => {
-    registration.active?.postMessage({ type: "OPTIKPI_SHOW_PUSH", payload });
-  });
-
   return { messaging, registration };
 }
 

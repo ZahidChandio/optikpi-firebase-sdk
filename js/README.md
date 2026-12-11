@@ -40,8 +40,10 @@ await fetch("/api/push-token", { method: "POST", body: JSON.stringify({ token })
 
 It rejects when the browser has no push support or the player declines; catch it and carry on.
 
-**3. On every page load**, let a tapped push navigate an open tab with your router (without it,
-the SDK does a full page load):
+**3. On every page load**, before login too, install the page listener. While a page is open,
+Firebase delivers pushes to it instead of drawing them: without the listener those pushes aren't
+shown. It also lets a tapped push navigate an open tab with your router (without a router, the
+SDK does a full page load):
 
 ```js
 import { listenForNotificationClicks } from "@optikpi/push-web";
