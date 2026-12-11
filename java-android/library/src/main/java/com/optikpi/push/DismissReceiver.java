@@ -20,6 +20,7 @@ public final class DismissReceiver extends BroadcastReceiver {
 
   @Override
   public void onReceive(Context context, Intent intent) {
-    NotificationManagerCompat.from(context).cancel(intent.getIntExtra(EXTRA_NOTIFICATION_ID, -1));
+    NotificationManagerCompat.from(context)
+        .cancel(PushNotifier.TAG, intent.getIntExtra(EXTRA_NOTIFICATION_ID, -1));
   }
 }

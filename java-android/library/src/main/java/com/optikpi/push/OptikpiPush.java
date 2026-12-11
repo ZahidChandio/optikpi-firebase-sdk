@@ -22,6 +22,9 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * OptiKPI push for Java Android apps: draws OptiKPI pushes (text, picture, banner, action
@@ -33,6 +36,8 @@ public final class OptikpiPush {
   static final String TAG = "OptikpiPush";
   static final String EXTRA_PAYLOAD = "optikpi_push_payload";
   static final String EXTRA_BUTTON_INDEX = "optikpi_push_button";
+  /** After the images' 12s, this keeps handling a message inside Android's ~20s. */
+  private static final long IMPRESSION_WAIT_MS = 5_000;
 
   /** Opens a push's target: a path of your app (e.g. "/wallet/deposit") or an http(s) URL. */
   public interface OpenListener {
@@ -134,7 +139,7 @@ public final class OptikpiPush {
 
   /**
    * For apps with their own FirebaseMessagingService: call from its onMessageReceived.
-   * Draws the push and, once it's shown, tracks its impression. Blocking (downloads images): call it there only.
+   * Draws the push and, once it's shown, tracks its impression. Blocking, up to ~17s (images, then the impression): call it there only.
    */
   public static void handleMessage(@NonNull Context context, @NonNull RemoteMessage message) {
     Context appContext = context.getApplicationContext();
@@ -150,9 +155,19 @@ public final class OptikpiPush {
     if (imageUrl == null && notification != null && notification.getImageUrl() != null) {
       imageUrl = notification.getImageUrl().toString();
     }
-    // Only a push the player can see counts as an impression.
-    if (PushNotifier.show(appContext, title, body, imageUrl, data)) {
-      PushTracker.track(appContext, data, PushTracker.IMPRESSION);
+    // Only a push the player can see counts as an impression. It's sent as soon as the push is
+    // posted, alongside the image downloads.
+    AtomicReference<Future<?>> impression = new AtomicReference<>();
+    PushNotifier.show(appContext, title, body, imageUrl, data,
+        () -> impression.set(PushTracker.track(appContext, data, PushTracker.IMPRESSION)));
+    // Android may end the process once this callback returns: let the report finish first.
+    Future<?> pending = impression.get();
+    if (pending != null) {
+      try {
+        pending.get(IMPRESSION_WAIT_MS, TimeUnit.MILLISECONDS);
+      } catch (Exception e) {
+        Log.w(TAG, "Impression still sending when the message handling ended");
+      }
     }
   }
 
@@ -178,7 +193,7 @@ public final class OptikpiPush {
 
     Context appContext = activity.getApplicationContext();
     // Android closes a notification on a tap of its body (auto-cancel), not of its buttons.
-    if (notificationId != -1) NotificationManagerCompat.from(appContext).cancel(notificationId);
+    if (notificationId != -1) NotificationManagerCompat.from(appContext).cancel(PushNotifier.TAG, notificationId);
     // A push Android drew itself never reached handleMessage: record its impression now.
     PushTracker.track(appContext, data, PushTracker.IMPRESSION);
 

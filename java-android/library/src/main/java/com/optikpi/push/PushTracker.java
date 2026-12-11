@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 import org.json.JSONObject;
 
@@ -15,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 /**
  * Reports impression and click to the app's tracking URL, once per push and status (remembered
@@ -30,12 +32,14 @@ final class PushTracker {
 
   private PushTracker() {}
 
-  static void track(@NonNull Context context, @NonNull Map<String, String> data, @NonNull String status) {
+  /** Queues the report; the returned Future completes when it's sent (null: nothing to send). */
+  @Nullable
+  static Future<?> track(@NonNull Context context, @NonNull Map<String, String> data, @NonNull String status) {
     String trackingId = PushPayload.trackingId(data);
     OptikpiPush.Config config = OptikpiPush.config();
-    if (trackingId == null || config.trackUrl == null) return;
+    if (trackingId == null || config.trackUrl == null) return null;
     // One thread, in order: an impression is sent before the click of the same tap.
-    EXECUTOR.execute(() -> send(context, config, data, trackingId, status));
+    return EXECUTOR.submit(() -> send(context, config, data, trackingId, status));
   }
 
   private static void send(

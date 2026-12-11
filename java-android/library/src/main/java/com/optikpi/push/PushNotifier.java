@@ -34,6 +34,8 @@ import java.util.concurrent.TimeUnit;
 /** Draws a push on channel {@link #CHANNEL_ID}, with its picture, banner and buttons. */
 final class PushNotifier {
   static final String CHANNEL_ID = "optikpi_push";
+  /** Every SDK notification carries this tag, so its ids never clash with the app's own. */
+  static final String TAG = "optikpi_push";
 
   /** The picture is drawn as a ~48dp icon: 256px covers xxxhdpi. */
   private static final int MAX_ICON_SIDE = 256;
@@ -71,7 +73,8 @@ final class PushNotifier {
       @Nullable String title,
       @Nullable String body,
       @Nullable String imageUrl,
-      @NonNull Map<String, String> data) {
+      @NonNull Map<String, String> data,
+      @NonNull Runnable onPosted) {
     NotificationManagerCompat manager = NotificationManagerCompat.from(context);
     if (!canShow(context, manager)) return false;
     ensureChannel(context);
@@ -101,6 +104,7 @@ final class PushNotifier {
 
     // Post the text first: a slow image host then costs only the images, never the push.
     if (!post(manager, id, builder)) return false;
+    onPosted.run();
 
     String bannerUrl = PushPayload.bannerUrl(data);
     if (imageUrl == null && bannerUrl == null) return true;
@@ -147,7 +151,7 @@ final class PushNotifier {
     NotificationManager manager = context.getSystemService(NotificationManager.class);
     if (manager == null) return false;
     for (StatusBarNotification active : manager.getActiveNotifications()) {
-      if (active.getId() == id) return true;
+      if (active.getId() == id && TAG.equals(active.getTag())) return true;
     }
     return false;
   }
@@ -155,7 +159,7 @@ final class PushNotifier {
   @SuppressWarnings("MissingPermission") // Checked through areNotificationsEnabled.
   private static boolean post(NotificationManagerCompat manager, int id, NotificationCompat.Builder builder) {
     try {
-      manager.notify(id, builder.build());
+      manager.notify(TAG, id, builder.build());
       return true;
     } catch (SecurityException e) {
       // POST_NOTIFICATIONS revoked between the check and the call.
