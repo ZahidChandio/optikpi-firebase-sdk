@@ -32,6 +32,11 @@ arrays and objects arrive JSON-encoded.
 `data.clickLink`, `data.ctaLink` (Android). Web then tries the first URL in the body, else its
 `defaultPath`, and fixes sender typos like `https//host`; Android just opens the app.
 
+A target the SDKs never open, from a tap or a button, is skipped (a tap then tries the next
+field): one starting with `//` or `\`, or with the scheme `javascript`, `data`, `vbscript`,
+`file`, `blob`, `about`, `intent` or `content`. On the web only an http(s) page opens; any other
+scheme opens `defaultPath`.
+
 ## Buttons
 
 ```json
@@ -62,7 +67,7 @@ are dropped. Android shows at most 3.
 | Field | Meaning |
 |---|---|
 | `style` | `timer`, `progress`, `carousel` or `bannerOverlay` (any letter case). Absent or unknown: `carousel` when `carousel` has 2 or more images, else a plain push. |
-| `timerEndsAt` | When the offer ends: epoch milliseconds, or epoch seconds (fewer than 12 digits). Digits only. |
+| `timerEndsAt` | When the offer ends: epoch milliseconds, or epoch seconds (fewer than 12 digits). Digits only, at most 13. |
 | `timerLabel` | Optional text with `{time}`, e.g. `Ends at {time}`. `{time}` becomes the end's local clock time. Added under the body where the platform can't show a live countdown. |
 | `progressValue`, `progressMax` | Numbers; `progressMax` defaults to 100. The value is clamped to `0…progressMax`. |
 | `carousel` | As above, plus an optional `intervalMs` (default 3000, kept within 1000…10000). |

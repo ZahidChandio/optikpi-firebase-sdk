@@ -101,6 +101,10 @@ final class PushNotifier {
       pushLog('timer push arrived after its end; not shown');
       return false;
     }
+    if (!await _canShow(platform)) {
+      pushLog('notifications are off for this app or its channel; push not shown');
+      return false;
+    }
     final id = await _nextId();
     final bannerUrl = PushPayload.bannerUrl(data);
     final isIos = platform == TargetPlatform.iOS;
@@ -145,6 +149,28 @@ final class PushNotifier {
       );
     }
     return true;
+  }
+
+  /// False when the player turned notifications off (or denied them), so nothing is posted and
+  /// no impression is reported. Unknown counts as allowed.
+  Future<bool> _canShow(TargetPlatform platform) async {
+    try {
+      if (platform == TargetPlatform.iOS) {
+        final ios = _plugin
+            .resolvePlatformSpecificImplementation<IOSFlutterLocalNotificationsPlugin>();
+        final options = await ios?.checkPermissions();
+        return options == null || options.isEnabled;
+      }
+      final android = _plugin
+          .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+      if (android == null) return true;
+      if (await android.areNotificationsEnabled() == false) return false;
+      final channels = await android.getNotificationChannels() ?? const [];
+      return !channels.any((c) => c.id == channelId && c.importance == Importance.none);
+    } catch (error) {
+      pushLog('notification permission unknown: $error');
+      return true;
+    }
   }
 
   Future<void> _show(

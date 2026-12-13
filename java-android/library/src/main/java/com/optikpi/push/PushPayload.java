@@ -13,8 +13,11 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** Reads an OptiKPI push's FCM data (see contract/push-payload.md). Pure: no Android calls. */
 public final class PushPayload {
@@ -158,7 +161,7 @@ public final class PushPayload {
     switch (type) {
       case Style.TIMER: {
         String end = read(data, "timerEndsAt");
-        if (end == null || !end.matches("\\d+") || end.length() > 18) break;
+        if (end == null || !end.matches("\\d+") || end.length() > 13) break;
         long value = Long.parseLong(end);
         return new Style(type, end.length() < 12 ? value * 1000 : value, 0, 0, new ArrayList<>(), 0);
       }
@@ -230,8 +233,26 @@ public final class PushPayload {
   /** Where a tap on the notification goes: a path, an http(s) URL, or null (just opens the app). */
   @Nullable
   public static String tapTarget(@Nullable Map<String, String> data) {
-    return first(
-        read(data, "url"), read(data, "click_action"), read(data, "clickLink"), read(data, "ctaLink"));
+    for (String value : new String[] {
+        read(data, "url"), read(data, "click_action"), read(data, "clickLink"), read(data, "ctaLink")}) {
+      if (value != null && isSafeTarget(value)) return value;
+    }
+    return null;
+  }
+
+  /** Schemes a tap or button must never open: they run code or reach into the device. */
+  private static final Set<String> UNSAFE_SCHEMES = new HashSet<>(Arrays.asList(
+      "javascript", "data", "vbscript", "file", "blob", "about", "intent", "content"));
+  private static final Pattern SCHEME = Pattern.compile("^([a-zA-Z][a-zA-Z0-9+.-]*):");
+
+  /**
+   * False for a target the SDK won't open: an unsafe scheme, or `//host` (a link to another
+   * site that looks like a path).
+   */
+  static boolean isSafeTarget(@NonNull String value) {
+    if (value.startsWith("//") || value.startsWith("\\")) return false;
+    Matcher matcher = SCHEME.matcher(value);
+    return !matcher.find() || !UNSAFE_SCHEMES.contains(matcher.group(1).toLowerCase(Locale.ROOT));
   }
 
   /**
@@ -307,6 +328,7 @@ public final class PushPayload {
   @Nullable
   private static String deepLinkTarget(@NonNull String link, @NonNull Map<String, String> appLinks) {
     if (link.isEmpty()) return null;
+    if (link.startsWith("//")) return null;
     if (link.startsWith("/") || isWebUrl(link)) return link;
     try {
       URI uri = new URI(link);

@@ -55,6 +55,9 @@ test("resolveNotificationUrl fixes typos and falls back to the default path", ()
   assert.equal(sw.resolveNotificationUrl("https//x.example/a", ORIGIN, "/"), "https://x.example/a");
   assert.equal(sw.resolveNotificationUrl("/games", ORIGIN, "/"), `${ORIGIN}/games`);
   assert.equal(sw.resolveNotificationUrl(null, ORIGIN, "/home"), `${ORIGIN}/home`);
+  // A page only: a custom or unsafe scheme opens the default path instead.
+  assert.equal(sw.resolveNotificationUrl("myapp://promo", ORIGIN, "/home"), `${ORIGIN}/home`);
+  assert.equal(sw.resolveNotificationUrl("javascript:alert(1)", ORIGIN, "/home"), `${ORIGIN}/home`);
 });
 
 test("a click is tracked unless the tap opens OptiKPI's own redirect link", () => {

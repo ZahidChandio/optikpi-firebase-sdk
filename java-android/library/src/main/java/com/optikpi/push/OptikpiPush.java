@@ -213,6 +213,10 @@ public final class OptikpiPush {
         ? notification.getBody() : PushPayload.body(data);
     debug("push received, trackingId " + PushPayload.trackingId(data));
     if (body == null && title == null) return;
+    if (!SeenMessages.isFirstDelivery(appContext, message.getMessageId(), System.currentTimeMillis())) {
+      debug("push " + message.getMessageId() + " already drawn: FCM delivered it twice");
+      return;
+    }
 
     String imageUrl = PushPayload.imageUrl(data);
     if (imageUrl == null && notification != null && notification.getImageUrl() != null) {

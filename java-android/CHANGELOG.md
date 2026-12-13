@@ -12,3 +12,5 @@ First Java Android release.
 - Sends `x-sdk-version: optikpi_push-java-android/0.1.0` with every report.
 - Tests run the shared payload cases in `contract/fixtures/payload-cases.json`.
 - Published from `gamingcrafts/optikpi-firebase-sdk` (`java-android/`, tag `java-android-v0.1.0`). Package `com.optikpi.push`, minSdk 24.
+- Draws a push once when FCM delivers it twice, and draws nothing (and reports no impression) while notifications are off.
+- Never opens a target that starts with `//` or uses an unsafe scheme such as `javascript:` or `intent:`.

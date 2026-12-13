@@ -75,7 +75,7 @@
 
   function deepLinkTarget(link, appLinks) {
     if (!link) return null;
-    if (link.startsWith("/")) return link;
+    if (link.startsWith("/") && !link.startsWith("//")) return link;
     try {
       const uri = new URL(link);
       if (uri.protocol === "http:" || uri.protocol === "https:") return link;
@@ -127,9 +127,11 @@
 
     const normalized = normalizeExternalUrl(raw);
     try {
-      return /^https?:\/\//i.test(normalized)
-        ? new URL(normalized).href
-        : new URL(normalized, origin).href;
+      const url = /^https?:\/\//i.test(normalized)
+        ? new URL(normalized)
+        : new URL(normalized, origin);
+      // Only a web page opens from a push: a custom scheme or an unsafe one goes to the default.
+      return url.protocol === "http:" || url.protocol === "https:" ? url.href : fallback;
     } catch {
       return fallback;
     }
@@ -145,9 +147,23 @@
       extractUrlFromText(payload.data?.body),
     ];
     for (const candidate of candidates) {
-      if (candidate && String(candidate).trim()) return String(candidate).trim();
+      const value = candidate == null ? "" : String(candidate).trim();
+      if (value && isSafeTarget(value)) return value;
     }
     return null;
+  }
+
+  /** Schemes a tap or button must never open: they run code or reach into the device. */
+  const UNSAFE_SCHEMES = new Set(["javascript", "data", "vbscript", "file", "blob", "about", "intent", "content"]);
+
+  /**
+   * False for a target the SDK won't open: an unsafe scheme, or `//host` (a link to another
+   * site that looks like a path).
+   */
+  function isSafeTarget(value) {
+    if (value.startsWith("//") || value.startsWith("\\")) return false;
+    const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(value)?.[1];
+    return scheme == null || !UNSAFE_SCHEMES.has(scheme.toLowerCase());
   }
 
   /**
@@ -202,10 +218,13 @@
     return Number(text);
   }
 
-  /** `timerEndsAt` in epoch ms; digits only, and fewer than 12 digits means seconds. */
+  /**
+   * `timerEndsAt` in epoch ms; digits only, fewer than 12 digits means seconds, and at most 13
+   * (epoch ms until the year 2286), so a stray long number can't overflow a date.
+   */
   function readTimerEnd(value) {
     const text = value == null ? "" : String(value).trim();
-    if (!/^\d+$/.test(text)) return null;
+    if (!/^\d+$/.test(text) || text.length > 13) return null;
     return text.length < 12 ? Number(text) * 1000 : Number(text);
   }
 

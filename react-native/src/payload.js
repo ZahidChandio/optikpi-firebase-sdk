@@ -149,7 +149,7 @@ export function pushStyle(data) {
 
   if (type === "timer") {
     const end = read(data, "timerEndsAt");
-    if (end && DIGITS.test(end) && end.length <= 18) {
+    if (end && DIGITS.test(end) && end.length <= 13) {
       const value = Number(end);
       return { ...PLAIN, type, endsAt: end.length < 12 ? value * 1000 : value };
     }
@@ -197,12 +197,24 @@ export function styledBody(text, style, data) {
 
 /** Where a tap on the notification goes: a path, an http(s) URL, or null (just opens the app). */
 export function tapTarget(data) {
-  return first(
-    read(data, "url"),
-    read(data, "click_action"),
-    read(data, "clickLink"),
-    read(data, "ctaLink")
+  return (
+    [read(data, "url"), read(data, "click_action"), read(data, "clickLink"), read(data, "ctaLink")].find(
+      (value) => value != null && isSafeTarget(value)
+    ) ?? null
   );
+}
+
+/** Schemes a tap or button must never open: they run code or reach into the device. */
+const UNSAFE_SCHEMES = new Set(["javascript", "data", "vbscript", "file", "blob", "about", "intent", "content"]);
+
+/**
+ * False for a target the SDK won't open: an unsafe scheme, or `//host` (a link to another
+ * site that looks like a path).
+ */
+export function isSafeTarget(value) {
+  if (value.startsWith("//") || value.startsWith("\\")) return false;
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(value)?.[1];
+  return scheme == null || !UNSAFE_SCHEMES.has(scheme.toLowerCase());
 }
 
 /** A tap that opens OptiKPI's campaign redirect (`clickLink`, `ctaLink`) is counted there. */
@@ -272,7 +284,7 @@ export function buttonTarget(button, { appLinks = {}, customActionRoutes = {} } 
 
 function deepLinkTarget(link, appLinks) {
   if (!link) return null;
-  if (link.startsWith("/") || isWebUrl(link)) return link;
+  if ((link.startsWith("/") && !link.startsWith("//")) || isWebUrl(link)) return link;
   // scheme://host/path (React Native's URL lacks some parts, so it's parsed here).
   const match = /^([a-z][a-z0-9+.-]*):\/\/([^/?#]*)([^?#]*)/i.exec(link);
   if (!match) return null;

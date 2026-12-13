@@ -13,3 +13,5 @@ First release, on the same payload contract and fixtures as the web and Java And
   launched the app, and taps on pushes the OS drew.
 - Reports impression and click once per push, keeps failed reports and sends them again.
 - `requestPermission`, `getToken`, `logout` (deletes the FCM token) and `showTest`.
+- Draws a push once when FCM delivers it twice, and draws nothing (and reports no impression) while notifications are off.
+- Never opens a target that starts with `//` or uses an unsafe scheme such as `javascript:` or `intent:`.

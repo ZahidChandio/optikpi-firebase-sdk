@@ -12,3 +12,4 @@ First web release, on Firebase Cloud Messaging. Replaces the earlier VAPID SDK (
 - Sends `x-sdk-version: optikpi_push-web/0.1.0` to a same-origin `trackUrl`.
 - Tests run the shared payload cases in `contract/fixtures/payload-cases.json`.
 - Published from `gamingcrafts/optikpi-firebase-sdk` (`js/`, tag `js-v0.1.0`).
+- Opens only http(s) pages from a push; a target with another scheme opens `defaultPath`.

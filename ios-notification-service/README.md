@@ -27,7 +27,16 @@ target. iOS can't add per-push buttons; buttons need categories registered ahead
    <string>https://your-site.example/api/push/track</string>
    ```
 
-   Leave it out to skip impression reports from the extension.
+   Leave it out to skip impression reports from the extension. If your endpoint needs headers
+   (the app's `trackingHeaders`), add them too:
+
+   ```xml
+   <key>OptikpiPushTrackHeaders</key>
+   <dict>
+     <key>x-api-key</key>
+     <string>…</string>
+   </dict>
+   ```
 4. Flutter: in `ios/Podfile`, nothing is needed (the extension uses no pods). React Native: the
    same.
 
@@ -52,3 +61,8 @@ delay or drop, so iOS pushes should carry a `notification` block.
   filtering entitlement), but no impression is sent.
 - The app's SDK reports the impression again when the push is tapped; OptiKPI counts each
   `trackingId` + `status` once.
+- The extension sends each impression once, with no retry: iOS gives it about 30 seconds and
+  keeps nothing between runs. An impression lost offline is sent by the app when the push is
+  tapped.
+- An image over about 10 MB, or one that takes longer than its timeout, is left off; the push
+  is shown without it.

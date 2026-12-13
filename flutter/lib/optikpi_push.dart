@@ -16,6 +16,7 @@ import 'src/log.dart';
 import 'src/notifier.dart';
 import 'src/payload.dart';
 import 'src/taps.dart';
+import 'src/seen_messages.dart';
 import 'src/tracker.dart';
 import 'src/version.dart';
 
@@ -215,6 +216,10 @@ abstract final class OptikpiPush {
     final data = PushPayload.fromMessageData(message.data);
     final notification = message.notification;
     pushLog('push received, trackingId ${PushPayload.trackingId(data)}');
+    if (!await SeenMessages().isFirstDelivery(message.messageId)) {
+      pushLog('push ${message.messageId} already drawn: FCM delivered it twice');
+      return;
+    }
     await PushNotifier(plugin).show(
       config: config,
       platform: defaultTargetPlatform,

@@ -108,7 +108,7 @@ abstract final class PushPayload {
     switch (type) {
       case PushStyleType.timer:
         final end = read(data, 'timerEndsAt');
-        if (end == null || !_digits.hasMatch(end) || end.length > 18) break;
+        if (end == null || !_digits.hasMatch(end) || end.length > 13) break;
         final value = int.parse(end);
         return PushStyle._(type, endsAt: end.length < 12 ? value * 1000 : value);
       case PushStyleType.progress:
@@ -159,12 +159,33 @@ abstract final class PushPayload {
   }
 
   /// Where a tap on the notification goes: a path, an http(s) URL, or null (just opens the app).
-  static String? tapTarget(Map<String, String>? data) => _first([
+  static String? tapTarget(Map<String, String>? data) => [
     read(data, 'url'),
     read(data, 'click_action'),
     read(data, 'clickLink'),
     read(data, 'ctaLink'),
-  ]);
+  ].firstWhere((value) => value != null && isSafeTarget(value), orElse: () => null);
+
+  /// Schemes a tap or button must never open: they run code or reach into the device.
+  static const Set<String> _unsafeSchemes = {
+    'javascript',
+    'data',
+    'vbscript',
+    'file',
+    'blob',
+    'about',
+    'intent',
+    'content',
+  };
+  static final RegExp _scheme = RegExp(r'^([a-z][a-z0-9+.-]*):', caseSensitive: false);
+
+  /// False for a target the SDK won't open: an unsafe scheme, or `//host` (a link to another
+  /// site that looks like a path).
+  static bool isSafeTarget(String value) {
+    if (value.startsWith('//') || value.startsWith('\\')) return false;
+    final scheme = _scheme.firstMatch(value)?.group(1);
+    return scheme == null || !_unsafeSchemes.contains(scheme.toLowerCase());
+  }
 
   /// OptiKPI's campaign link (`clickLink`, `ctaLink`) is a redirect that records the click
   /// itself, so a tap that opens it isn't tracked again.
@@ -242,6 +263,7 @@ abstract final class PushPayload {
 
   static String? _deepLinkTarget(String link, Map<String, String> appLinks) {
     if (link.isEmpty) return null;
+    if (link.startsWith('//')) return null;
     if (link.startsWith('/') || isWebUrl(link)) return link;
     final uri = Uri.tryParse(link);
     if (uri == null) return null;

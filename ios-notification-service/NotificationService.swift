@@ -45,8 +45,11 @@ class NotificationService: UNNotificationServiceExtension {
     if let url = data.attachmentUrl {
       group.enter()
       Self.attachment(from: url) { attachment in
-        if let attachment = attachment { content.attachments = [attachment] }
-        group.leave()
+        // On the main queue, where deliver() reads the content.
+        DispatchQueue.main.async {
+          if let attachment = attachment { content.attachments = [attachment] }
+          group.leave()
+        }
       }
     }
     group.notify(queue: .main) { [weak self] in self?.deliver() }
@@ -107,6 +110,9 @@ class NotificationService: UNNotificationServiceExtension {
     request.timeoutInterval = trackTimeout
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     request.setValue("optikpi_push-ios-extension/\(version)", forHTTPHeaderField: "x-sdk-version")
+    // The same headers the app passes as trackingHeaders, e.g. an API key your endpoint checks.
+    let headers = Bundle.main.object(forInfoDictionaryKey: "OptikpiPushTrackHeaders") as? [String: String]
+    for (name, value) in headers ?? [:] { request.setValue(value, forHTTPHeaderField: name) }
     request.httpBody = try? JSONSerialization.data(withJSONObject: [
       "trackingId": trackingId, "status": status, "platform": "ios",
     ])
@@ -167,7 +173,7 @@ struct OptikpiPushData {
 
   /// `timerEndsAt` on a timer push: epoch seconds (fewer than 12 digits) or milliseconds.
   var timerEnd: Date? {
-    guard style == "timer", let end = read("timerEndsAt"), end.count <= 18,
+    guard style == "timer", let end = read("timerEndsAt"), end.count <= 13,
       end.allSatisfy({ $0.isASCII && $0.isNumber }), let value = Double(end)
     else { return nil }
     return Date(timeIntervalSince1970: end.count < 12 ? value : value / 1000)

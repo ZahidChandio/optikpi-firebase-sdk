@@ -23,6 +23,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 
 import * as payload from "./payload.js";
 import { createTracker, IMPRESSION } from "./tracker.js";
+import { isFirstDelivery } from "./seen.js";
 import { buttonIndexOf, handleTap } from "./taps.js";
 import {
   buildNotification,
@@ -49,6 +50,8 @@ let config = DEFAULT_CONFIG;
 let tracker = null;
 let onOpen = null;
 let isStarted = false;
+/** Stops the listeners of the running `start`. */
+let stopCurrent = null;
 /** Targets of taps that arrived before `start` (background events, the launching tap). */
 let pendingTargets = [];
 /** Taps already handled ("notificationId:actionId"), since one tap can arrive twice. */
@@ -93,8 +96,9 @@ function configure({
  * `onNewToken`, and sends reports that failed earlier. Returns a function that stops listening.
  */
 async function start({ onOpen: openHandler = null, onNewToken = null } = {}) {
+  // A second start replaces the first, so pushes aren't drawn and taps opened twice.
+  stopCurrent?.();
   onOpen = openHandler;
-  await ensureChannel();
   const fcm = getMessaging();
   const appState = AppState.addEventListener("change", (state) => {
     if (state === "active") openPending();
@@ -107,7 +111,15 @@ async function start({ onOpen: openHandler = null, onNewToken = null } = {}) {
     notifee.onForegroundEvent(handleForegroundEvent),
     () => appState.remove(),
   ];
+  const stop = () => {
+    if (stopCurrent !== stop) return;
+    stopCurrent = null;
+    isStarted = false;
+    for (const unsubscribe of unsubscribers) unsubscribe?.();
+  };
+  stopCurrent = stop;
   isStarted = true;
+  await ensureChannel();
 
   const initialNotification = await notifee.getInitialNotification();
   if (initialNotification) {
@@ -117,11 +129,7 @@ async function start({ onOpen: openHandler = null, onNewToken = null } = {}) {
   if (initialMessage) await systemTap(initialMessage);
   openPending();
   getTracker().flush();
-
-  return () => {
-    isStarted = false;
-    for (const unsubscribe of unsubscribers) unsubscribe?.();
-  };
+  return stop;
 }
 
 async function ensureChannel() {
@@ -179,8 +187,25 @@ async function showTest(data) {
   return isShown;
 }
 
+/** False when the player turned notifications off (or denied them). Unknown counts as allowed. */
+async function canShow() {
+  try {
+    const { authorizationStatus } = await notifee.getNotificationSettings();
+    if (authorizationStatus === AuthorizationStatus.DENIED) return false;
+    return Platform.OS !== "android" || !(await notifee.isChannelBlocked(CHANNEL_ID));
+  } catch (error) {
+    debug(`notification permission unknown: ${error?.message ?? error}`);
+    return true;
+  }
+}
+
 async function draw(data, title, body, imageUrl) {
   await ensureChannel();
+  // Nothing posted means no impression either.
+  if (!(await canShow())) {
+    debug("notifications are off for this app or its channel; push not shown");
+    return false;
+  }
   const notification = buildNotification({
     id: `optikpi_${runId}_${nextId++}`,
     data,
@@ -204,6 +229,10 @@ async function drawMessage(message) {
   const data = payload.toStringMap(message.data);
   const notification = message.notification;
   debug(`push received, trackingId ${payload.trackingId(data)}`);
+  if (!(await isFirstDelivery(AsyncStorage, message.messageId))) {
+    debug(`push ${message.messageId} already drawn: FCM delivered it twice`);
+    return false;
+  }
   const isShown = await draw(
     data,
     notification?.title ?? payload.title(data),
