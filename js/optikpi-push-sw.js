@@ -417,6 +417,8 @@
             await unqueueEvent(event);
           } else {
             await queueEvent({ ...event, attempts: (event.attempts ?? 1) + 1 });
+            // The endpoint is down: the rest wait for the next flush rather than fail too.
+            break;
           }
         }
       })

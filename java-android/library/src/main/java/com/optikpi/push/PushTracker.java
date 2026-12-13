@@ -22,8 +22,8 @@ import java.util.concurrent.Future;
 
 /**
  * Reports impression and click to the app's tracking URL, once per push and status (remembered
- * across restarts). Runs on its own thread. A report that fails is kept and sent again with the
- * next report or at the next {@link OptikpiPush#init}; OptiKPI counts each trackingId + status
+ * across restarts). Runs on its own thread. A report that fails is kept and sent again after the
+ * next report that gets through, or at the next {@link OptikpiPush#init}; OptiKPI counts each trackingId + status
  * once, so a resend is safe.
  */
 final class PushTracker {
@@ -53,11 +53,14 @@ final class PushTracker {
     if (trackingId == null || config.trackUrl == null) return null;
     Context appContext = context.getApplicationContext();
     // One thread, in order: an impression is sent before the click of the same tap. The new
-    // report goes first (Android may end the process soon after a push is handled), then the
-    // kept ones, except this one if it just failed.
-    Future<?> report = EXECUTOR.submit(() -> deliver(appContext, config, data, trackingId, status, 1));
-    EXECUTOR.submit(() -> sendPending(appContext, config, status + "_" + trackingId));
-    return report;
+    // report goes first (Android may end the process soon after a push is handled). When it
+    // gets through, the kept ones follow; while the endpoint is down they wait, rather than
+    // each new report retrying all of them.
+    return EXECUTOR.submit(() -> {
+      if (deliver(appContext, config, data, trackingId, status, 1)) {
+        sendPending(appContext, config, status + "_" + trackingId);
+      }
+    });
   }
 
   /** Sends the reports kept after a failure, and forgets sent reports older than 30 days. */
@@ -87,25 +90,26 @@ final class PushTracker {
     return !(sentAt instanceof Long) || now - (Long) sentAt > SENT_KEEP_MS;
   }
 
-  private static void deliver(Context context, OptikpiPush.Config config, Map<String, String> data,
+  /** True when the report is sent (now or earlier). */
+  private static boolean deliver(Context context, OptikpiPush.Config config, Map<String, String> data,
       String trackingId, String status, int attempt) {
     SharedPreferences sent = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     SharedPreferences pending = context.getSharedPreferences(PENDING_PREFS, Context.MODE_PRIVATE);
     String key = status + "_" + trackingId;
     if (sent.contains(key)) {
       pending.edit().remove(key).apply();
-      return;
+      return true;
     }
     if (send(config, data, trackingId, status)) {
       sent.edit().putLong(key, System.currentTimeMillis()).apply();
       pending.edit().remove(key).apply();
       OptikpiPush.debug(status + " sent for " + trackingId);
-      return;
+      return true;
     }
     if (attempt >= MAX_ATTEMPTS || (!pending.contains(key) && pending.getAll().size() >= MAX_PENDING)) {
       pending.edit().remove(key).apply();
       Log.w(OptikpiPush.TAG, status + " for " + trackingId + " dropped after " + attempt + " tries");
-      return;
+      return false;
     }
     try {
       JSONObject entry = new JSONObject()
@@ -116,6 +120,7 @@ final class PushTracker {
     } catch (Exception e) {
       Log.w(OptikpiPush.TAG, "Unable to keep a failed report: " + e.getMessage());
     }
+    return false;
   }
 
   private static void sendPending(Context context, OptikpiPush.Config config, @Nullable String skipKey) {
@@ -135,7 +140,10 @@ final class PushTracker {
           pending.edit().remove(stored.getKey()).apply();
           continue;
         }
-        deliver(context, config, data, trackingId, entry.getString("status"), entry.optInt("attempt", 1) + 1);
+        // The endpoint is down again: the rest wait for the next report or init.
+        if (!deliver(context, config, data, trackingId, entry.getString("status"), entry.optInt("attempt", 1) + 1)) {
+          return;
+        }
       } catch (Exception e) {
         pending.edit().remove(stored.getKey()).apply();
       }

@@ -1,0 +1,147 @@
+# OptiKPI push SDK: Flutter
+
+Draws OptiKPI pushes (text, picture, banner, up to 3 action buttons on Android, timer and
+progress styles), opens their target on tap, and reports impression and click. Android and iOS.
+Payload: [`../contract/push-payload.md`](../contract/push-payload.md). Flutter web isn't
+supported: use the [web SDK](../js) there.
+
+Package `optikpi_push`, Flutter 3.44 or later (Dart 3.12). Built on `firebase_messaging` and
+`flutter_local_notifications`, so the app needs Firebase set up
+([FlutterFire](https://firebase.google.com/docs/flutter/setup)).
+
+## Add it
+
+Pinned to a release tag `flutter-v{version}` (see [`CHANGELOG.md`](CHANGELOG.md)):
+
+```yaml
+dependencies:
+  optikpi_push:
+    git:
+      url: https://github.com/gamingcrafts/optikpi-firebase-sdk.git
+      path: flutter
+      ref: flutter-v0.1.0
+```
+
+**Android** (minSdk 24): `flutter_local_notifications` needs core library desugaring in
+`android/app/build.gradle(.kts)`:
+
+```kotlin
+android {
+  compileOptions { isCoreLibraryDesugaringEnabled = true }
+}
+dependencies { coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4") }
+```
+
+and, for the action buttons, this receiver inside `<application>` in
+`android/app/src/main/AndroidManifest.xml`:
+
+```xml
+<receiver android:exported="false"
+    android:name="com.dexterous.flutterlocalnotifications.ActionBroadcastReceiver" />
+```
+
+**iOS**: enable the Push Notifications capability and Background Modes → Remote notifications,
+and upload your APNs key to Firebase. For pictures, the timer and progress lines and impression
+reports on pushes iOS draws itself, add the
+[Notification Service Extension](../ios-notification-service).
+
+## Integrate
+
+**1. At app start**, after Firebase:
+
+```dart
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  await OptikpiPush.init(
+    trackUrl: 'https://your-site.example/api/push/track', // your server, step 5
+    appLinks: {'deposit': '/wallet/deposit'},             // app://deposit button links
+    customActionRoutes: {'wallet': '/wallet'},            // custom button actions
+    onOpen: (target) => router.go(target),                // a path or an http(s) URL
+    onNewToken: sendTokenToYourServer,
+    androidIcon: '@drawable/ic_stat_notification',        // white on transparent
+  );
+  runApp(const MyApp());
+}
+```
+
+Without `onOpen`, http(s) targets open in the browser and paths do nothing. A tap that launched
+the app reaches `onOpen` after the first frame, so the router is ready.
+
+`init` registers a background handler. If your app registers its own
+`FirebaseMessaging.onBackgroundMessage`, pass `registerBackgroundHandler: false` and call
+`OptikpiPush.handleBackgroundMessage(message)` from it (a top-level function with
+`@pragma('vm:entry-point')`).
+
+**2. After login**, ask for permission, then send the token to your server:
+
+```dart
+if (await OptikpiPush.requestPermission()) {
+  final token = await OptikpiPush.getToken();
+  if (token != null) await sendTokenToYourServer(token);
+}
+```
+
+**3. On logout**, delete the token, and have your server clear it:
+
+```dart
+await OptikpiPush.logout();
+```
+
+Firebase later makes a new token and passes it to `onNewToken`: send it to your server only
+while a player is logged in.
+
+**4. Your server** saves the token as the player's push token in the customer profile it sends
+OptiKPI (and clears it on logout).
+
+**5. Your server** serves `trackUrl`: it forwards the JSON body to OptiKPI's ingest URL with
+`Authorization: Bearer <ingest token>`. The token stays on the server. `trackingHeaders` adds
+headers your endpoint needs. Every report carries `x-sdk-version: optikpi_push-flutter/{version}`.
+A report that fails (no network, server down) is kept and sent again after the next report that
+gets through, or at the next `init`, so the endpoint may get the same report more than once;
+OptiKPI counts it once.
+
+## What draws what
+
+| The push arrives… | Android | iOS |
+|---|---|---|
+| App in the foreground | The SDK draws it, with buttons and styles. | The SDK draws it (no buttons; style text under the body). |
+| In the background, data-only | The SDK draws it. | The SDK draws it, if iOS wakes the app (not guaranteed). |
+| In the background, with a `notification` block | Android draws it: no buttons or styles, impression reported on tap. | iOS draws it; the [extension](../ios-notification-service) adds the image and style text and reports the impression. |
+
+So OptiKPI should send **data-only pushes to Android** (buttons, styles, impressions) and pushes
+**with a `notification` block and `mutable-content` to iOS**.
+
+On Android, a carousel and a banner-overlay push show the banner (the first carousel image); the
+Java SDK flips the images and draws the overlay. The timer counts down in the header and the push
+is removed at the end; a timer push that arrives after its end isn't shown.
+
+## Debug and test
+
+- `OptikpiPush.debug = true` logs pushes, taps and reports with the `[OptikpiPush]` prefix.
+- `OptikpiPush.showTest(data)` draws a push from sample FCM data, without Firebase or OptiKPI,
+  to check how it looks and where its tap and buttons go. Nothing is reported:
+
+```dart
+await OptikpiPush.showTest({
+  'title': 'Welcome bonus',
+  'body': 'Deposit today for 50 free spins',
+  'bannerImageUrl': 'https://picsum.photos/720/360',
+  'url': '/promotions',
+  'style': 'progress',
+  'progressValue': '60',
+  'buttons': '[{"label":"Deposit","action":{"type":"deeplink","value":"app://deposit"}}]',
+});
+```
+
+## Build and test
+
+```bash
+flutter pub get
+dart format --output=none --set-exit-if-changed lib test
+flutter analyze
+flutter test
+```
+
+The tests include the payload cases every push SDK shares
+([`../contract/fixtures/payload-cases.json`](../contract/fixtures/payload-cases.json)).

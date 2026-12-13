@@ -1,0 +1,294 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'config.dart';
+import 'log.dart';
+import 'payload.dart';
+
+/// The text, images and buttons of one push, ready to draw.
+final class PushContent {
+  const PushContent({
+    required this.id,
+    required this.data,
+    this.title,
+    this.body,
+    this.style = PushStyle.plain,
+    this.icon,
+    this.banner,
+    this.bannerFile,
+  });
+
+  final int id;
+  final Map<String, String> data;
+  final String? title;
+  final String? body;
+  final PushStyle style;
+
+  /// The picture (Android large icon), as PNG bytes.
+  final Uint8List? icon;
+
+  /// The banner (Android big picture), as PNG bytes.
+  final Uint8List? banner;
+
+  /// The banner saved to a file (iOS attachment).
+  final String? bannerFile;
+}
+
+/// Draws a push with flutter_local_notifications on channel [channelId].
+final class PushNotifier {
+  PushNotifier(
+    this._plugin, {
+    SharedPreferencesAsync? prefs,
+    http.Client? client,
+    DateTime Function()? now,
+  }) : _prefs = prefs ?? SharedPreferencesAsync(),
+       _client = client ?? http.Client(),
+       _now = now ?? DateTime.now;
+
+  static const String channelId = 'optikpi_push';
+  static const String channelName = 'Notifications';
+  static const String channelDescription = 'Offers and account updates';
+
+  /// Every SDK notification carries this tag on Android, so its ids never clash with the app's.
+  static const String tag = 'optikpi_push';
+
+  /// A button's action id is this plus its index in `data.buttons`.
+  static const String buttonActionPrefix = 'optikpi_button_';
+
+  /// Both images together; inside the ~20s Android gives an FCM message.
+  static const Duration imageDeadline = Duration(seconds: 12);
+
+  /// The picture is a ~48dp icon: 256px covers xxxhdpi. The banner fills the width.
+  static const int maxIconSide = 256;
+  static const int maxBannerSide = 1024;
+
+  /// Anything larger is skipped.
+  static const int maxImageBytes = 5 * 1024 * 1024;
+
+  /// Android's progress bar resolution.
+  static const int progressScale = 1000;
+
+  static const String _lastIdKey = 'optikpi_push.last_id';
+
+  final FlutterLocalNotificationsPlugin _plugin;
+  final SharedPreferencesAsync _prefs;
+  final http.Client _client;
+  final DateTime Function() _now;
+
+  /// Draws the push, then calls [onPosted] (the impression). False when it isn't shown: no
+  /// text, or a timer push that has already ended. On Android the text is posted first and the
+  /// images added when they load, so a slow image host never costs the push.
+  Future<bool> show({
+    required PushConfig config,
+    required TargetPlatform platform,
+    required Map<String, String> data,
+    String? title,
+    String? body,
+    String? imageUrl,
+    FutureOr<void> Function()? onPosted,
+  }) async {
+    if (title == null && body == null) return false;
+    final style = PushPayload.style(data);
+    if (style.type == PushStyleType.timer && style.endsAt! <= _now().millisecondsSinceEpoch) {
+      pushLog('timer push arrived after its end; not shown');
+      return false;
+    }
+    final id = await _nextId();
+    final bannerUrl = PushPayload.bannerUrl(data);
+    final isIos = platform == TargetPlatform.iOS;
+    final text = PushContent(id: id, data: data, title: title, body: body, style: style);
+
+    if (!isIos) {
+      await _show(text, config, platform);
+      await onPosted?.call();
+      if (imageUrl == null && bannerUrl == null) return true;
+    }
+
+    final deadline = Future<void>.delayed(imageDeadline);
+    Future<Uint8List?> load(String? url, int maxSide) =>
+        Future.any([_download(url, maxSide), deadline.then((_) => null)]);
+    final (icon, banner) = await (
+      isIos ? Future<Uint8List?>.value() : load(imageUrl, maxIconSide),
+      load(bannerUrl ?? (isIos ? imageUrl : null), maxBannerSide),
+    ).wait;
+
+    if (isIos) {
+      final file = banner == null ? null : await _saveAttachment(id, banner);
+      await _show(
+        PushContent(id: id, data: data, title: title, body: body, style: style, bannerFile: file),
+        config,
+        platform,
+      );
+      await onPosted?.call();
+    } else if (icon != null || banner != null) {
+      await _show(
+        PushContent(
+          id: id,
+          data: data,
+          title: title,
+          body: body,
+          style: style,
+          icon: icon,
+          banner: banner,
+        ),
+        config,
+        platform,
+        isUpdate: true,
+      );
+    }
+    return true;
+  }
+
+  Future<void> _show(
+    PushContent content,
+    PushConfig config,
+    TargetPlatform platform, {
+    bool isUpdate = false,
+  }) => _plugin.show(
+    id: content.id,
+    title: content.title,
+    body: platform == TargetPlatform.iOS
+        ? PushPayload.styledBody(content.body, content.style, content.data)
+        : content.body,
+    notificationDetails: details(content, config, now: _now(), isUpdate: isUpdate),
+    payload: jsonEncode(content.data),
+  );
+
+  /// How [content] is drawn. Android: style, buttons, picture and banner. iOS: the banner as
+  /// an attachment; iOS can't add buttons per push, and the style's text goes in the body.
+  static NotificationDetails details(
+    PushContent content,
+    PushConfig config, {
+    required DateTime now,
+    bool isUpdate = false,
+  }) {
+    final style = content.style;
+    final isTimer = style.type == PushStyleType.timer;
+    final isProgress = style.type == PushStyleType.progress;
+    final buttons = PushPayload.buttons(content.data);
+    final StyleInformation? styleInformation = content.banner != null
+        ? BigPictureStyleInformation(
+            ByteArrayAndroidBitmap(content.banner!),
+            contentTitle: content.title,
+            summaryText: content.body,
+            hideExpandedLargeIcon: true,
+          )
+        : content.body != null
+        ? BigTextStyleInformation(content.body!)
+        : null;
+
+    return NotificationDetails(
+      android: AndroidNotificationDetails(
+        channelId,
+        channelName,
+        channelDescription: channelDescription,
+        icon: config.androidIcon,
+        importance: Importance.high,
+        priority: Priority.high,
+        tag: tag,
+        autoCancel: true,
+        // Adding the images re-posts the push; only the first post makes a sound.
+        onlyAlertOnce: isUpdate,
+        styleInformation: styleInformation,
+        largeIcon: content.icon == null ? null : ByteArrayAndroidBitmap(content.icon!),
+        showWhen: true,
+        when: isTimer ? style.endsAt : null,
+        usesChronometer: isTimer,
+        chronometerCountDown: isTimer,
+        timeoutAfter: isTimer ? style.endsAt! - now.millisecondsSinceEpoch : null,
+        showProgress: isProgress,
+        maxProgress: isProgress ? progressScale : 0,
+        progress: isProgress
+            ? (style.progressValue! / style.progressMax! * progressScale).round()
+            : 0,
+        actions: [
+          for (final (index, button) in buttons.indexed)
+            AndroidNotificationAction(
+              '$buttonActionPrefix$index',
+              button.label,
+              // A dismiss button only closes; the others open the app.
+              showsUserInterface: !button.isDismiss,
+              cancelNotification: true,
+            ),
+        ],
+      ),
+      iOS: DarwinNotificationDetails(
+        presentAlert: true,
+        presentBanner: true,
+        presentList: true,
+        presentSound: true,
+        attachments: content.bannerFile == null
+            ? null
+            : [DarwinNotificationAttachment(content.bannerFile!)],
+      ),
+    );
+  }
+
+  Future<int> _nextId() async {
+    final last = await _prefs.getInt(_lastIdKey) ?? 0;
+    final id = last % 0x7fffffff + 1;
+    await _prefs.setInt(_lastIdKey, id);
+    return id;
+  }
+
+  /// The image as PNG, its longer side at most [maxSide]; null when it doesn't load.
+  Future<Uint8List?> _download(String? url, int maxSide) async {
+    if (url == null) return null;
+    try {
+      final response = await _client.get(Uri.parse(url)).timeout(imageDeadline);
+      final bytes = response.bodyBytes;
+      if (response.statusCode != 200 || bytes.isEmpty || bytes.length > maxImageBytes) {
+        pushLog('image not used ($url): HTTP ${response.statusCode}, ${bytes.length} bytes');
+        return null;
+      }
+      return await fitImage(bytes, maxSide);
+    } on Object catch (error) {
+      pushLog('image not loaded ($url): $error');
+      return null;
+    }
+  }
+
+  /// [bytes] decoded and scaled so the longer side is at most [maxSide], as PNG. A notification
+  /// carries its bitmaps, and a large one makes Android drop the whole push.
+  static Future<Uint8List?> fitImage(Uint8List bytes, int maxSide) async {
+    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+    final descriptor = await ui.ImageDescriptor.encoded(buffer);
+    try {
+      final longer = descriptor.width > descriptor.height ? descriptor.width : descriptor.height;
+      final scale = longer > maxSide ? maxSide / longer : 1.0;
+      final codec = await descriptor.instantiateCodec(
+        targetWidth: (descriptor.width * scale).round(),
+        targetHeight: (descriptor.height * scale).round(),
+      );
+      final frame = await codec.getNextFrame();
+      final png = await frame.image.toByteData(format: ui.ImageByteFormat.png);
+      frame.image.dispose();
+      codec.dispose();
+      return png?.buffer.asUint8List();
+    } finally {
+      descriptor.dispose();
+      buffer.dispose();
+    }
+  }
+
+  /// iOS moves an attachment's file into its own store when the push is shown.
+  Future<String?> _saveAttachment(int id, Uint8List png) async {
+    try {
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/optikpi_push_$id.png');
+      await file.writeAsBytes(png, flush: true);
+      return file.path;
+    } on Object catch (error) {
+      pushLog('banner not attached: $error');
+      return null;
+    }
+  }
+}

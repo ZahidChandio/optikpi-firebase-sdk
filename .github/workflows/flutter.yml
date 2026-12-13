@@ -1,0 +1,31 @@
+name: flutter
+
+on:
+  push:
+    branches: [master]
+    paths: ['flutter/**', 'contract/**', '.github/workflows/flutter.yml']
+  pull_request:
+    paths: ['flutter/**', 'contract/**', '.github/workflows/flutter.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: flutter
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # The version the package was built and tested with, as in the pop-up SDK.
+          flutter-version: 3.47.8
+          cache: true
+      - run: flutter pub get
+      - run: dart format --output=none --set-exit-if-changed lib test
+      - run: flutter analyze
+      # Includes contract/fixtures/payload-cases.json.
+      - run: flutter test

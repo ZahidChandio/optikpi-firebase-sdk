@@ -1,0 +1,128 @@
+import 'dart:convert';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:optikpi_push/src/config.dart';
+import 'package:optikpi_push/src/notifier.dart';
+import 'package:optikpi_push/src/payload.dart';
+
+void main() {
+  final now = DateTime.fromMillisecondsSinceEpoch(1767225000000);
+  const config = PushConfig(androidIcon: '@drawable/ic_push');
+
+  AndroidNotificationDetails android(Map<String, String> data, {Uint8List? banner}) =>
+      PushNotifier.details(
+        PushContent(
+          id: 1,
+          data: data,
+          title: 'Hi',
+          body: 'Body',
+          style: PushPayload.style(data),
+          banner: banner,
+        ),
+        config,
+        now: now,
+      ).android!;
+
+  test('a plain push: channel, icon, text style, no progress or timer', () {
+    final details = android({});
+    expect(details.channelId, PushNotifier.channelId);
+    expect(details.icon, '@drawable/ic_push');
+    expect(details.tag, PushNotifier.tag);
+    expect(details.styleInformation, isA<BigTextStyleInformation>());
+    expect(details.showProgress, isFalse);
+    expect(details.usesChronometer, isFalse);
+    expect(details.timeoutAfter, isNull);
+    expect(details.actions, isEmpty);
+  });
+
+  test('a timer push counts down and is removed at its end', () {
+    final details = android({'style': 'timer', 'timerEndsAt': '1767225600000'});
+    expect(details.when, 1767225600000);
+    expect(details.usesChronometer, isTrue);
+    expect(details.chronometerCountDown, isTrue);
+    expect(details.timeoutAfter, 600000);
+  });
+
+  test('a progress push shows a bar', () {
+    final details = android({'style': 'progress', 'progressValue': '3', 'progressMax': '4'});
+    expect(details.showProgress, isTrue);
+    expect(details.maxProgress, PushNotifier.progressScale);
+    expect(details.progress, 750);
+  });
+
+  test('buttons: a dismiss button stays in the background', () {
+    final details = android({
+      'buttons': jsonEncode([
+        {
+          'label': 'Deposit',
+          'action': {'type': 'deeplink', 'value': '/d'},
+        },
+        {
+          'label': 'Later',
+          'action': {'type': 'dismiss'},
+        },
+      ]),
+    });
+    final actions = details.actions!;
+    expect([for (final a in actions) a.id], ['optikpi_button_0', 'optikpi_button_1']);
+    expect([for (final a in actions) a.title], ['Deposit', 'Later']);
+    expect([for (final a in actions) a.showsUserInterface], [true, false]);
+  });
+
+  test('a banner is drawn as the big picture', () {
+    final details = android({}, banner: Uint8List.fromList([1, 2, 3]));
+    expect(details.styleInformation, isA<BigPictureStyleInformation>());
+  });
+
+  test('iOS: the banner file is the attachment', () {
+    final details = PushNotifier.details(
+      const PushContent(id: 1, data: {}, body: 'Body', bannerFile: '/tmp/b.png'),
+      config,
+      now: now,
+    ).iOS!;
+    expect(details.attachments!.single.filePath, '/tmp/b.png');
+  });
+
+  test('styledBody adds the style text for platforms without the style', () {
+    final progress = {'style': 'progress', 'progressValue': '60'};
+    expect(
+      PushPayload.styledBody('Body', PushPayload.style(progress), progress),
+      'Body\n▰▰▰▰▰▰▱▱▱▱ 60%',
+    );
+    final timer = {'style': 'timer', 'timerEndsAt': '1767225600000'};
+    expect(PushPayload.styledBody('Body', PushPayload.style(timer), timer), 'Body');
+    final labelled = {...timer, 'timerLabel': 'Ends at {time}'};
+    expect(
+      PushPayload.styledBody(null, PushPayload.style(labelled), labelled),
+      matches(RegExp(r'^Ends at \d\d:\d\d$')),
+    );
+  });
+
+  test('fitImage scales the longer side down and keeps small images', () async {
+    final png = await _png(400, 200);
+    final scaled = await PushNotifier.fitImage(png, 100);
+    final small = await PushNotifier.fitImage(png, 1000);
+    expect(await _size(scaled!), (100, 50));
+    expect(await _size(small!), (400, 200));
+  });
+}
+
+Future<Uint8List> _png(int width, int height) async {
+  final recorder = ui.PictureRecorder();
+  ui.Canvas(recorder).drawRect(
+    ui.Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
+    ui.Paint()..color = const ui.Color(0xFF3366FF),
+  );
+  final image = await recorder.endRecording().toImage(width, height);
+  final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+  return bytes!.buffer.asUint8List();
+}
+
+Future<(int, int)> _size(Uint8List png) async {
+  final codec = await ui.instantiateImageCodec(png);
+  final frame = await codec.getNextFrame();
+  return (frame.image.width, frame.image.height);
+}
