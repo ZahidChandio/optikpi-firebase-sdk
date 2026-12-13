@@ -73,5 +73,33 @@
     { "data": { "carousel": "{\"images\":[]}" }, "expected": null },
     { "data": { "carousel": "broken" }, "expected": null },
     { "data": {}, "expected": null }
+  ],
+
+  "pushStyle": [
+    {"name": "no style", "data": {}, "expected": {"type": "plain", "endsAt": null, "progressValue": null, "progressMax": null, "images": [], "intervalMs": null}},
+    {"name": "timer in epoch milliseconds", "data": {"style": "timer", "timerEndsAt": "1767225600000"}, "expected": {"type": "timer", "endsAt": 1767225600000, "progressValue": null, "progressMax": null, "images": [], "intervalMs": null}},
+    {"name": "timer in epoch seconds, style in another case", "data": {"style": " Timer ", "timerEndsAt": "1767225600"}, "expected": {"type": "timer", "endsAt": 1767225600000, "progressValue": null, "progressMax": null, "images": [], "intervalMs": null}},
+    {"name": "timer without a usable end", "data": {"style": "timer", "timerEndsAt": "2026-01-01T00:00:00Z"}, "expected": {"type": "plain", "endsAt": null, "progressValue": null, "progressMax": null, "images": [], "intervalMs": null}},
+    {"name": "progress with the default max", "data": {"style": "progress", "progressValue": "60"}, "expected": {"type": "progress", "endsAt": null, "progressValue": 60, "progressMax": 100, "images": [], "intervalMs": null}},
+    {"name": "progress clamped to its max", "data": {"style": "progress", "progressValue": "12", "progressMax": "10"}, "expected": {"type": "progress", "endsAt": null, "progressValue": 10, "progressMax": 10, "images": [], "intervalMs": null}},
+    {"name": "progress clamped at zero", "data": {"style": "progress", "progressValue": "-3", "progressMax": "5"}, "expected": {"type": "progress", "endsAt": null, "progressValue": 0, "progressMax": 5, "images": [], "intervalMs": null}},
+    {"name": "progress with a decimal value", "data": {"style": "progress", "progressValue": "2.5", "progressMax": "4"}, "expected": {"type": "progress", "endsAt": null, "progressValue": 2.5, "progressMax": 4, "images": [], "intervalMs": null}},
+    {"name": "progress without a number", "data": {"style": "progress", "progressValue": "lots"}, "expected": {"type": "plain", "endsAt": null, "progressValue": null, "progressMax": null, "images": [], "intervalMs": null}},
+    {"name": "progress with max 0", "data": {"style": "progress", "progressValue": "1", "progressMax": "0"}, "expected": {"type": "plain", "endsAt": null, "progressValue": null, "progressMax": null, "images": [], "intervalMs": null}},
+    {"name": "carousel from its images alone, first 5 http(s) ones", "data": {"carousel": "{\"transition\":\"slide\",\"images\":[\"https://img/1.png\",\"ftp://x/2.png\",\"https://img/3.png\",\"https://img/4.png\",\"https://img/5.png\",\"https://img/6.png\",\"https://img/7.png\"]}"}, "expected": {"type": "carousel", "endsAt": null, "progressValue": null, "progressMax": null, "images": ["https://img/1.png", "https://img/3.png", "https://img/4.png", "https://img/5.png", "https://img/6.png"], "intervalMs": 3000}},
+    {"name": "carousel interval kept within limits", "data": {"style": "carousel", "carousel": "{\"transition\":\"slide\",\"images\":[\"https://img/1.png\",\"https://img/2.png\"],\"intervalMs\":200}"}, "expected": {"type": "carousel", "endsAt": null, "progressValue": null, "progressMax": null, "images": ["https://img/1.png", "https://img/2.png"], "intervalMs": 1000}},
+    {"name": "carousel with one image is a plain push", "data": {"style": "carousel", "carousel": "{\"transition\":\"slide\",\"images\":[\"https://img/1.png\"]}"}, "expected": {"type": "plain", "endsAt": null, "progressValue": null, "progressMax": null, "images": [], "intervalMs": null}},
+    {"name": "banner overlay", "data": {"style": "bannerOverlay", "bannerImageUrl": "https://img/banner.png"}, "expected": {"type": "bannerOverlay", "endsAt": null, "progressValue": null, "progressMax": null, "images": [], "intervalMs": null}},
+    {"name": "banner overlay from the first carousel image", "data": {"style": "banneroverlay", "carousel": "{\"transition\":\"slide\",\"images\":[\"https://img/1.png\"]}"}, "expected": {"type": "bannerOverlay", "endsAt": null, "progressValue": null, "progressMax": null, "images": [], "intervalMs": null}},
+    {"name": "banner overlay without a banner", "data": {"style": "bannerOverlay"}, "expected": {"type": "plain", "endsAt": null, "progressValue": null, "progressMax": null, "images": [], "intervalMs": null}},
+    {"name": "unknown style", "data": {"style": "confetti", "carousel": "{\"transition\":\"slide\",\"images\":[\"https://img/1.png\",\"https://img/2.png\"]}"}, "expected": {"type": "carousel", "endsAt": null, "progressValue": null, "progressMax": null, "images": ["https://img/1.png", "https://img/2.png"], "intervalMs": 3000}}
+  ],
+
+  "progressText": [
+    {"value": 60, "max": 100, "expected": "▰▰▰▰▰▰▱▱▱▱ 60%"},
+    {"value": 0, "max": 5, "expected": "▱▱▱▱▱▱▱▱▱▱ 0%"},
+    {"value": 10, "max": 10, "expected": "▰▰▰▰▰▰▰▰▰▰ 100%"},
+    {"value": 1, "max": 3, "expected": "▰▰▰▱▱▱▱▱▱▱ 33%"},
+    {"value": 2.5, "max": 4, "expected": "▰▰▰▰▰▰▱▱▱▱ 63%"}
   ]
 }

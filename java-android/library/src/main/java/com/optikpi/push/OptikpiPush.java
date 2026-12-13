@@ -174,7 +174,7 @@ public final class OptikpiPush {
     new Thread(() -> {
       boolean isShown = PushNotifier.show(appContext, PushPayload.title(testData),
           PushPayload.body(testData), PushPayload.imageUrl(testData), testData, () -> {});
-      if (!isShown) Log.w(TAG, "Test push not shown: notifications are off or not allowed");
+      if (!isShown) Log.w(TAG, "Test push not shown: notifications are off or not allowed, or its timer has ended");
     }, "optikpi-push-test").start();
   }
 

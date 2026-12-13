@@ -115,4 +115,33 @@ public class ContractFixturesTest {
           PushPayload.firstCarouselImage(stringMap(data)));
     }
   }
+
+  @Test
+  public void pushStyle() throws Exception {
+    JSONArray all = cases().getJSONArray("pushStyle");
+    for (int i = 0; i < all.length(); i++) {
+      JSONObject testCase = all.getJSONObject(i);
+      String name = testCase.getString("name");
+      JSONObject want = testCase.getJSONObject("expected");
+      PushPayload.Style got = PushPayload.style(stringMap(testCase.getJSONObject("data")));
+      assertEquals(name, want.getString("type"), got.type);
+      assertEquals(name, want.isNull("endsAt") ? 0 : want.getLong("endsAt"), got.endsAt);
+      assertEquals(name, want.isNull("progressValue") ? 0 : want.getDouble("progressValue"), got.progressValue, 0);
+      assertEquals(name, want.isNull("progressMax") ? 0 : want.getDouble("progressMax"), got.progressMax, 0);
+      JSONArray images = want.getJSONArray("images");
+      assertEquals(name, images.length(), got.images.size());
+      for (int j = 0; j < images.length(); j++) assertEquals(name, images.getString(j), got.images.get(j));
+      assertEquals(name, want.isNull("intervalMs") ? 0 : want.getInt("intervalMs"), got.intervalMs);
+    }
+  }
+
+  @Test
+  public void progressText() throws Exception {
+    JSONArray all = cases().getJSONArray("progressText");
+    for (int i = 0; i < all.length(); i++) {
+      JSONObject testCase = all.getJSONObject(i);
+      assertEquals(testCase.toString(), testCase.getString("expected"),
+          PushPayload.progressText(testCase.getDouble("value"), testCase.getDouble("max")));
+    }
+  }
 }

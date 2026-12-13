@@ -111,3 +111,23 @@ test("a normal push is redrawn when Firebase's copy would miss its buttons or im
     false
   );
 });
+
+test("a style's text goes under the body", () => {
+  const progress = sw.readPushStyle({ style: "progress", progressValue: "3", progressMax: "5" });
+  assert.equal(sw.styledBody("Level up", progress, {}), "Level up\n▰▰▰▰▰▰▱▱▱▱ 60%");
+  assert.equal(sw.styledBody("", progress, {}), "▰▰▰▰▰▰▱▱▱▱ 60%");
+
+  const timer = sw.readPushStyle({ style: "timer", timerEndsAt: "1767225600000" });
+  assert.equal(sw.styledBody("Bonus", timer, {}), "Bonus", "no timerLabel: no line");
+  const line = sw.styledBody("Bonus", timer, { timerLabel: "Ends at {time}" });
+  assert.match(line, /^Bonus\nEnds at \S+/);
+  assert.doesNotMatch(line, /\{time\}/);
+
+  assert.equal(sw.styledBody("Hi", sw.readPushStyle({}), { timerLabel: "x" }), "Hi");
+});
+
+test("a styled push isn't left to Firebase's own drawing", () => {
+  assert.equal(sw.isFullyDrawnByFirebase({ data: { style: "progress", progressValue: "1" } }), false);
+  assert.equal(sw.isFullyDrawnByFirebase({ data: { style: "timer", timerEndsAt: "1767225600" } }), false);
+  assert.equal(sw.isFullyDrawnByFirebase({ data: {} }), true);
+});

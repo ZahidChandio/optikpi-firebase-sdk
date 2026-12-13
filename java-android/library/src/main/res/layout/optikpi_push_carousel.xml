@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Carousel push, expanded: the images flip on their own (PushNotifier.carouselView). -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:layout_width="match_parent"
+  android:layout_height="wrap_content">
+
+  <ViewFlipper
+    android:id="@+id/optikpi_push_carousel_flipper"
+    android:layout_width="match_parent"
+    android:layout_height="192dp"
+    android:autoStart="true"
+    android:flipInterval="3000"
+    android:inAnimation="@android:anim/slide_in_left"
+    android:outAnimation="@android:anim/slide_out_right" />
+</FrameLayout>

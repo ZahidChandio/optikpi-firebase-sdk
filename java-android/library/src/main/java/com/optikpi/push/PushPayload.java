@@ -94,19 +94,137 @@ public final class PushPayload {
 
   @Nullable
   static String firstCarouselImage(@Nullable Map<String, String> data) {
+    List<String> images = carouselImages(data);
+    return images.isEmpty() ? null : images.get(0);
+  }
+
+  /** At most this many carousel images are drawn. */
+  public static final int MAX_CAROUSEL_IMAGES = 5;
+  private static final int DEFAULT_CAROUSEL_INTERVAL_MS = 3000;
+
+  /** How a push is drawn (contract/push-payload.md, "Push styles"). */
+  public static final class Style {
+    public static final String PLAIN = "plain";
+    public static final String TIMER = "timer";
+    public static final String PROGRESS = "progress";
+    public static final String CAROUSEL = "carousel";
+    public static final String BANNER_OVERLAY = "bannerOverlay";
+
+    /** One of the constants above. */
+    @NonNull public final String type;
+    /** {@link #TIMER}: the end, in epoch milliseconds; else 0. */
+    public final long endsAt;
+    /** {@link #PROGRESS}: the value, already within 0…{@link #progressMax}. */
+    public final double progressValue;
+    /** {@link #PROGRESS}: above 0; else 0. */
+    public final double progressMax;
+    /** {@link #CAROUSEL}: 2 to {@link #MAX_CAROUSEL_IMAGES} http(s) images; else empty. */
+    @NonNull public final List<String> images;
+    /** {@link #CAROUSEL}: time per image, 1000…10000 ms; else 0. */
+    public final int intervalMs;
+
+    private Style(String type, long endsAt, double progressValue, double progressMax,
+        List<String> images, int intervalMs) {
+      this.type = type;
+      this.endsAt = endsAt;
+      this.progressValue = progressValue;
+      this.progressMax = progressMax;
+      this.images = Collections.unmodifiableList(images);
+      this.intervalMs = intervalMs;
+    }
+
+    static final Style PLAIN_STYLE = new Style(PLAIN, 0, 0, 0, new ArrayList<>(), 0);
+  }
+
+  /** The push's style; a style whose fields are missing or unusable is {@link Style#PLAIN}. */
+  @NonNull
+  public static Style style(@Nullable Map<String, String> data) {
+    List<String> images = carouselImages(data);
+    String requested = read(data, "style");
+    String type;
+    if (requested == null) {
+      type = null;
+    } else {
+      switch (requested.toLowerCase(java.util.Locale.ROOT)) {
+        case "timer": type = Style.TIMER; break;
+        case "progress": type = Style.PROGRESS; break;
+        case "carousel": type = Style.CAROUSEL; break;
+        case "banneroverlay": type = Style.BANNER_OVERLAY; break;
+        default: type = null;
+      }
+    }
+    if (type == null) type = images.size() >= 2 ? Style.CAROUSEL : Style.PLAIN;
+
+    switch (type) {
+      case Style.TIMER: {
+        String end = read(data, "timerEndsAt");
+        if (end == null || !end.matches("\\d+") || end.length() > 18) break;
+        long value = Long.parseLong(end);
+        return new Style(type, end.length() < 12 ? value * 1000 : value, 0, 0, new ArrayList<>(), 0);
+      }
+      case Style.PROGRESS: {
+        Double value = number(read(data, "progressValue"));
+        String rawMax = read(data, "progressMax");
+        Double max = rawMax == null ? Double.valueOf(100) : number(rawMax);
+        if (value == null || max == null || max <= 0) break;
+        double clamped = Math.min(max, Math.max(0, value));
+        return new Style(type, 0, clamped, max, new ArrayList<>(), 0);
+      }
+      case Style.CAROUSEL:
+        if (images.size() < 2) break;
+        return new Style(type, 0, 0, 0, images, carouselInterval(data));
+      case Style.BANNER_OVERLAY:
+        if (bannerUrl(data) == null) break;
+        return new Style(type, 0, 0, 0, new ArrayList<>(), 0);
+      default:
+        break;
+    }
+    return Style.PLAIN_STYLE;
+  }
+
+  /** {@code ▰▰▰▰▰▰▱▱▱▱ 60%}: 10 cells, then the percentage (for platforms with no progress bar). */
+  @NonNull
+  public static String progressText(double value, double max) {
+    double ratio = Math.min(1, Math.max(0, value / max));
+    long filled = Math.round(ratio * 10);
+    StringBuilder text = new StringBuilder();
+    for (int i = 0; i < 10; i++) text.append(i < filled ? '\u25B0' : '\u25B1');
+    return text.append(' ').append(Math.round(ratio * 100)).append('%').toString();
+  }
+
+  @Nullable
+  private static Double number(@Nullable String value) {
+    if (value == null || !value.matches("-?\\d+(\\.\\d+)?")) return null;
+    return Double.valueOf(value);
+  }
+
+  /** The carousel's first {@link #MAX_CAROUSEL_IMAGES} http(s) images. */
+  @NonNull
+  static List<String> carouselImages(@Nullable Map<String, String> data) {
+    List<String> urls = new ArrayList<>();
     String raw = read(data, "carousel");
-    if (raw == null) return null;
+    if (raw == null) return urls;
     try {
       JSONArray images = new JSONObject(raw).optJSONArray("images");
-      if (images == null) return null;
-      for (int i = 0; i < images.length(); i++) {
+      for (int i = 0; images != null && i < images.length() && urls.size() < MAX_CAROUSEL_IMAGES; i++) {
         String url = webUrlOrNull(images.optString(i, "").trim());
-        if (url != null) return url;
+        if (url != null) urls.add(url);
       }
     } catch (Exception ignored) {
       // Not JSON: no carousel.
     }
-    return null;
+    return urls;
+  }
+
+  private static int carouselInterval(@Nullable Map<String, String> data) {
+    try {
+      Object value = new JSONObject(read(data, "carousel")).opt("intervalMs");
+      Double interval = value == null ? null : number(String.valueOf(value).trim());
+      double ms = interval == null ? DEFAULT_CAROUSEL_INTERVAL_MS : interval;
+      return (int) Math.min(10_000, Math.max(1_000, ms));
+    } catch (Exception e) {
+      return DEFAULT_CAROUSEL_INTERVAL_MS;
+    }
   }
 
   /** Where a tap on the notification goes: a path, an http(s) URL, or null (just opens the app). */

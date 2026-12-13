@@ -13,6 +13,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.service.notification.StatusBarNotification;
 import android.util.Log;
+import android.widget.RemoteViews;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -25,6 +26,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
@@ -44,6 +46,12 @@ final class PushNotifier {
   private static final int MAX_BANNER_SIDE = 1024;
   /** Both images together; well inside the ~20s Android gives a service to handle an FCM message. */
   static final int IMAGE_DEADLINE_MS = 12_000;
+  /** Each carousel image; the set is then kept within {@link #CAROUSEL_BUDGET_BYTES}. */
+  private static final int MAX_CAROUSEL_SIDE = 720;
+  /** All carousel images' pixels together, well under the ~1MB a notification can carry. */
+  static final long CAROUSEL_BUDGET_BYTES = 600L * 1024;
+  /** setProgress resolution. */
+  private static final int PROGRESS_SCALE = 1000;
   /** Big enough for a ~1MB banner; anything larger is skipped. */
   private static final int MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
@@ -67,7 +75,8 @@ final class PushNotifier {
 
   /**
    * Posts the push, then adds its picture and banner when they load in time. False when it
-   * couldn't be shown (notifications off or not allowed). Blocking: up to {@link #IMAGE_DEADLINE_MS}.
+   * couldn't be shown (notifications off or not allowed, or a timer push that has ended).
+   * Blocking: up to {@link #IMAGE_DEADLINE_MS}.
    */
   static boolean show(
       @NonNull Context context,
@@ -78,6 +87,13 @@ final class PushNotifier {
       @NonNull Runnable onPosted) {
     NotificationManagerCompat manager = NotificationManagerCompat.from(context);
     if (!canShow(context, manager)) return false;
+    PushPayload.Style style = PushPayload.style(data);
+    long now = System.currentTimeMillis();
+    // An offer that has already ended isn't shown, and isn't an impression.
+    if (style.type.equals(PushPayload.Style.TIMER) && style.endsAt <= now) {
+      OptikpiPush.debug("timer push arrived after its end; not shown");
+      return false;
+    }
     ensureChannel(context);
 
     OptikpiPush.Config config = OptikpiPush.config();
@@ -94,6 +110,7 @@ final class PushNotifier {
         .setContentIntent(openIntent(context, config, payload, -1, id));
 
     if (body != null) builder.setStyle(new NotificationCompat.BigTextStyle().bigText(body));
+    applyStyle(builder, style, now);
 
     List<PushPayload.Button> buttons = PushPayload.buttons(data);
     for (int index = 0; index < buttons.size(); index++) {
@@ -108,24 +125,100 @@ final class PushNotifier {
     if (!post(manager, id, builder)) return false;
     onPosted.run();
 
-    String bannerUrl = PushPayload.bannerUrl(data);
-    if (imageUrl == null && bannerUrl == null) return true;
-    // Both at once, under one deadline that fits FCM's time limit for handling a message.
+    boolean isCarousel = style.type.equals(PushPayload.Style.CAROUSEL);
+    String bannerUrl = isCarousel ? null : PushPayload.bannerUrl(data);
+    if (imageUrl == null && bannerUrl == null && !isCarousel) return true;
+    // All at once, under one deadline that fits FCM's time limit for handling a message.
     long deadline = System.currentTimeMillis() + IMAGE_DEADLINE_MS;
     Future<Bitmap> iconDownload = IMAGE_EXECUTOR.submit(() -> download(imageUrl, MAX_ICON_SIDE));
     Future<Bitmap> bannerDownload = IMAGE_EXECUTOR.submit(() -> download(bannerUrl, MAX_BANNER_SIDE));
+    List<Future<Bitmap>> slideDownloads = new ArrayList<>();
+    for (String url : style.images) {
+      slideDownloads.add(IMAGE_EXECUTOR.submit(() -> download(url, MAX_CAROUSEL_SIDE)));
+    }
     Bitmap icon = await(iconDownload, deadline);
     Bitmap banner = await(bannerDownload, deadline);
-    if (icon == null && banner == null) return true;
+    List<Bitmap> slides = new ArrayList<>();
+    for (Future<Bitmap> slide : slideDownloads) {
+      Bitmap bitmap = await(slide, deadline);
+      if (bitmap != null) slides.add(bitmap);
+    }
+    if (icon == null && banner == null && slides.isEmpty()) return true;
 
     if (icon != null) builder.setLargeIcon(icon);
-    if (banner != null) {
+    if (isCarousel && slides.size() >= 2) {
+      // The images flip in the expanded notification; collapsed, it stays a plain push.
+      builder.setStyle(new NotificationCompat.DecoratedCustomViewStyle())
+          .setCustomBigContentView(carouselView(context, fitBudget(slides), style.intervalMs));
+    } else if (isCarousel && slides.size() == 1) {
+      builder.setStyle(new NotificationCompat.BigPictureStyle().bigPicture(slides.get(0)).setSummaryText(body));
+    } else if (banner != null && style.type.equals(PushPayload.Style.BANNER_OVERLAY)) {
+      builder.setStyle(new NotificationCompat.DecoratedCustomViewStyle())
+          .setCustomBigContentView(overlayView(context, banner, title, body));
+    } else if (banner != null) {
       builder.setStyle(new NotificationCompat.BigPictureStyle().bigPicture(banner).setSummaryText(body));
     }
     // A push the player already tapped or dismissed stays gone; otherwise the update replaces it
     // silently.
     if (isActive(context, id)) post(manager, id, builder.setOnlyAlertOnce(true));
     return true;
+  }
+
+  /** Timer: a countdown in the header, removed at the end. Progress: a progress bar. */
+  private static void applyStyle(NotificationCompat.Builder builder, PushPayload.Style style, long now) {
+    if (style.type.equals(PushPayload.Style.TIMER)) {
+      builder.setWhen(style.endsAt)
+          .setShowWhen(true)
+          .setUsesChronometer(true)
+          .setChronometerCountDown(true)
+          .setTimeoutAfter(style.endsAt - now);
+    } else if (style.type.equals(PushPayload.Style.PROGRESS)) {
+      // setProgress takes whole numbers: scale, so 2.5 of 4 still draws as 62.5%.
+      builder.setProgress(PROGRESS_SCALE,
+          (int) Math.round(style.progressValue / style.progressMax * PROGRESS_SCALE), false);
+    }
+  }
+
+  private static RemoteViews carouselView(Context context, List<Bitmap> slides, int intervalMs) {
+    RemoteViews view = new RemoteViews(context.getPackageName(), R.layout.optikpi_push_carousel);
+    view.removeAllViews(R.id.optikpi_push_carousel_flipper);
+    for (Bitmap slide : slides) {
+      RemoteViews item = new RemoteViews(context.getPackageName(), R.layout.optikpi_push_carousel_item);
+      item.setImageViewBitmap(R.id.optikpi_push_carousel_image, slide);
+      view.addView(R.id.optikpi_push_carousel_flipper, item);
+    }
+    view.setInt(R.id.optikpi_push_carousel_flipper, "setFlipInterval", intervalMs);
+    return view;
+  }
+
+  private static RemoteViews overlayView(
+      Context context, Bitmap banner, @Nullable String title, @Nullable String body) {
+    RemoteViews view = new RemoteViews(context.getPackageName(), R.layout.optikpi_push_banner_overlay);
+    view.setImageViewBitmap(R.id.optikpi_push_overlay_image, banner);
+    view.setTextViewText(R.id.optikpi_push_overlay_title, title == null ? "" : title);
+    view.setTextViewText(R.id.optikpi_push_overlay_body, body == null ? "" : body);
+    return view;
+  }
+
+  /**
+   * Keeps the slides' pixels within {@link #CAROUSEL_BUDGET_BYTES} together: a notification's
+   * views travel to the system in one transaction, and too large a one isn't shown.
+   */
+  static List<Bitmap> fitBudget(List<Bitmap> slides) {
+    long perSlide = CAROUSEL_BUDGET_BYTES / Math.max(1, slides.size());
+    List<Bitmap> fitted = new ArrayList<>();
+    for (Bitmap slide : slides) {
+      long bytes = (long) slide.getWidth() * slide.getHeight() * 4;
+      if (bytes <= perSlide) {
+        fitted.add(slide);
+        continue;
+      }
+      double scale = Math.sqrt((double) perSlide / bytes);
+      int width = Math.max(1, (int) (slide.getWidth() * scale));
+      int height = Math.max(1, (int) (slide.getHeight() * scale));
+      fitted.add(Bitmap.createScaledBitmap(slide, width, height, true));
+    }
+    return fitted;
   }
 
   /** Notifications allowed for the app and not turned off for this channel. */

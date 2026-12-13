@@ -57,3 +57,15 @@ test("contract: first carousel image", () => {
     assert.equal(orNull(sw.firstCarouselImage(data)), expected, JSON.stringify(data));
   }
 });
+
+test("contract: push style", () => {
+  for (const { name, data, expected } of cases.pushStyle) {
+    assert.deepEqual(plain(sw.readPushStyle(data)), expected, name);
+  }
+});
+
+test("contract: progress text", () => {
+  for (const { value, max, expected } of cases.progressText) {
+    assert.equal(sw.progressText(value, max), expected, `${value}/${max}`);
+  }
+});

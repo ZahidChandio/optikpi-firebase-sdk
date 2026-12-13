@@ -190,6 +190,103 @@
     }
   }
 
+  // ---------- Push styles (contract/push-payload.md, "Push styles") ----------
+
+  const STYLES = { timer: "timer", progress: "progress", carousel: "carousel", banneroverlay: "bannerOverlay" };
+  const MAX_CAROUSEL_IMAGES = 5;
+  const DEFAULT_CAROUSEL_INTERVAL_MS = 3000;
+
+  function readNumber(value) {
+    const text = value == null ? "" : String(value).trim();
+    if (!/^-?\d+(\.\d+)?$/.test(text)) return null;
+    return Number(text);
+  }
+
+  /** `timerEndsAt` in epoch ms; digits only, and fewer than 12 digits means seconds. */
+  function readTimerEnd(value) {
+    const text = value == null ? "" : String(value).trim();
+    if (!/^\d+$/.test(text)) return null;
+    return text.length < 12 ? Number(text) * 1000 : Number(text);
+  }
+
+  function readCarousel(data) {
+    try {
+      const carousel = JSON.parse(data?.carousel || "{}");
+      const images = Array.isArray(carousel.images)
+        ? carousel.images.filter(isWebImageUrl).map((url) => url.trim()).slice(0, MAX_CAROUSEL_IMAGES)
+        : [];
+      const interval = readNumber(carousel.intervalMs);
+      return {
+        images,
+        intervalMs: Math.min(10000, Math.max(1000, interval ?? DEFAULT_CAROUSEL_INTERVAL_MS)),
+      };
+    } catch {
+      return { images: [], intervalMs: DEFAULT_CAROUSEL_INTERVAL_MS };
+    }
+  }
+
+  /**
+   * The push's style, with what it needs. A style whose fields are missing or unusable is a
+   * plain push.
+   */
+  function readPushStyle(data) {
+    const style = {
+      type: "plain",
+      endsAt: null,
+      progressValue: null,
+      progressMax: null,
+      images: [],
+      intervalMs: null,
+    };
+    const carousel = readCarousel(data);
+    const requested = STYLES[String(data?.style ?? "").trim().toLowerCase()];
+    const type = requested ?? (carousel.images.length >= 2 ? "carousel" : "plain");
+
+    if (type === "timer") {
+      const endsAt = readTimerEnd(data?.timerEndsAt);
+      if (endsAt != null) return { ...style, type, endsAt };
+    } else if (type === "progress") {
+      const value = readNumber(data?.progressValue);
+      const max = data?.progressMax == null || String(data.progressMax).trim() === ""
+        ? 100
+        : readNumber(data.progressMax);
+      if (value != null && max != null && max > 0) {
+        return { ...style, type, progressValue: Math.min(max, Math.max(0, value)), progressMax: max };
+      }
+    } else if (type === "carousel") {
+      if (carousel.images.length >= 2) {
+        return { ...style, type, images: carousel.images, intervalMs: carousel.intervalMs };
+      }
+    } else if (type === "bannerOverlay") {
+      if (isWebImageUrl(data?.bannerImageUrl) || carousel.images.length > 0) return { ...style, type };
+    }
+    return style;
+  }
+
+  /** `▰▰▰▰▰▰▱▱▱▱ 60%`: 10 cells, then the percentage. */
+  function progressText(value, max) {
+    const ratio = Math.min(1, Math.max(0, value / max));
+    const filled = Math.round(ratio * 10);
+    return `${"▰".repeat(filled)}${"▱".repeat(10 - filled)} ${Math.round(ratio * 100)}%`;
+  }
+
+  /** `timerLabel` with `{time}` as the end's local clock time, or null without a label. */
+  function timerText(label, endsAt) {
+    const text = label == null ? "" : String(label).trim();
+    if (!text) return null;
+    const time = new Date(endsAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    return text.replace(/\{time\}/g, time);
+  }
+
+  /** The body plus the style's text line, where it has one. */
+  function styledBody(body, style, data) {
+    let extra = null;
+    if (style.type === "progress") extra = progressText(style.progressValue, style.progressMax);
+    if (style.type === "timer") extra = timerText(data?.timerLabel, style.endsAt);
+    if (!extra) return body;
+    return body ? `${body}\n${extra}` : extra;
+  }
+
   // ---------- Logging ----------
 
   function debugLog(...args) {
@@ -389,6 +486,12 @@
   function showPush(payload, { isTest = false } = {}) {
     // A test push carries no tracking id, so neither its impression nor its click is reported.
     const trackingId = isTest ? null : getTrackingIdFromPayload(payload);
+    const style = readPushStyle(payload.data);
+    // An offer that has already ended isn't shown, and isn't an impression.
+    if (style.type === "timer" && style.endsAt <= Date.now()) {
+      debugLog("timer push arrived after its end; not shown", trackingId);
+      return Promise.resolve();
+    }
     // Browsers show at most Notification.maxActions buttons (often 2; Safari shows none).
     const buttons = readPushButtons(payload.data).slice(0, root.Notification?.maxActions ?? 2);
 
@@ -396,7 +499,8 @@
       .showNotification(payload.notification?.title || payload.data?.title || "", {
         // Every open tab forwards a foreground push here: one tag keeps it one notification.
         tag: payload.messageId || trackingId || (isTest ? "optikpi-test" : undefined),
-        body: payload.notification?.body || payload.data?.body || "",
+        body: styledBody(payload.notification?.body || payload.data?.body || "", style, payload.data),
+        timestamp: style.type === "timer" ? style.endsAt : undefined,
         // OptiKPI's single push picture is an icon; `bannerImageUrl` is the large banner image.
         icon:
           payload.data?.imageUrl ||
@@ -432,7 +536,7 @@
 
   /**
    * Whether Firebase's own copy of a push with a `notification` block shows all of it. It draws
-   * only the notification fields: no buttons, carousel, or the SDK's `data` images.
+   * only the notification fields: no buttons, carousel, push style, or the SDK's `data` images.
    */
   function isFullyDrawnByFirebase(payload) {
     const data = payload.data;
@@ -441,7 +545,8 @@
       !firstCarouselImage(data) &&
       !data?.imageUrl &&
       !data?.image &&
-      !data?.bannerImageUrl
+      !data?.bannerImageUrl &&
+      readPushStyle(data).type === "plain"
     );
   }
 
@@ -564,6 +669,10 @@
     shouldTrackPushClick,
     getTrackingIdFromPayload,
     firstCarouselImage,
+    readPushStyle,
+    progressText,
+    timerText,
+    styledBody,
     tapDetails,
     isFullyDrawnByFirebase,
     trackHeaders,

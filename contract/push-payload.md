@@ -53,6 +53,43 @@ are dropped. Android shows at most 3.
 | `custom` | `customData.type` mapped through the operator's `customActionRoutes`; `openHtmlLink` opens the http(s) URL in `customData.supplemental`. |
 | `dismiss` | Only closes. Not a click. |
 
+## Push styles
+
+> **Proposed field names.** OptiKPI's sender doesn't define these fields yet. The SDKs read them
+> as written here; OptiKPI's push composer has to send the same names before these styles reach
+> players. Until then every push is drawn as a plain push, as before.
+
+| Field | Meaning |
+|---|---|
+| `style` | `timer`, `progress`, `carousel` or `bannerOverlay` (any letter case). Absent or unknown: `carousel` when `carousel` has 2 or more images, else a plain push. |
+| `timerEndsAt` | When the offer ends: epoch milliseconds, or epoch seconds (fewer than 12 digits). Digits only. |
+| `timerLabel` | Optional text with `{time}`, e.g. `Ends at {time}`. `{time}` becomes the end's local clock time. Added under the body where the platform can't show a live countdown. |
+| `progressValue`, `progressMax` | Numbers; `progressMax` defaults to 100. The value is clamped to `0…progressMax`. |
+| `carousel` | As above, plus an optional `intervalMs` (default 3000, kept within 1000…10000). |
+
+What each style needs, and what it becomes when that's missing:
+
+| `style` | Needs | Missing → |
+|---|---|---|
+| `timer` | a valid `timerEndsAt` | plain push |
+| `progress` | a numeric `progressValue` and a `progressMax` above 0 | plain push |
+| `carousel` | 2 or more http(s) images (the first 5 are used) | plain push; the first image is the banner, as before |
+| `bannerOverlay` | a banner (`bannerImageUrl`, else the first carousel image) | plain push |
+
+A timer push that arrives after `timerEndsAt` isn't shown, and no impression is sent.
+
+How each platform draws them:
+
+| Style | Android (Java, Flutter, React Native) | Web | iOS (Flutter, React Native) |
+|---|---|---|---|
+| `timer` | Live countdown in the header; the notification is removed at the end. | `timerLabel` under the body; notification `timestamp` set to the end. | `timerLabel` under the body. |
+| `progress` | Progress bar. | A text bar under the body, e.g. `▰▰▰▰▰▰▱▱▱▱ 60%`. | The same text bar. |
+| `carousel` | Java: the images flip in the expanded notification. Flutter and React Native: the first image as the banner. | The first image as the banner. | The first image as the attachment. |
+| `bannerOverlay` | Java: title and body drawn over the banner. Flutter and React Native: banner with the text above it. | Banner with the text above it. | The banner as the attachment. |
+
+The text bar is 10 cells: `round(value / max × 10)` filled (`▰`), the rest empty (`▱`), then the
+percentage, rounded.
+
 ## Tracking
 
 The SDK reports each push once per status:
@@ -80,5 +117,5 @@ OptiKPI directly. OptiKPI counts each `trackingId` + `status` once, so retries a
 ## Shared test data
 
 [`fixtures/payload-cases.json`](fixtures/payload-cases.json) has the cases every SDK's tests run:
-buttons, button targets, tap target, whether a tap counts as a click, tracking id and carousel
-image. A change to this contract updates them too.
+buttons, button targets, tap target, whether a tap counts as a click, tracking id, carousel
+image and push style. A change to this contract updates them too.
