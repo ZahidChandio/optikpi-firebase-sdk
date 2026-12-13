@@ -13,6 +13,8 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.Iterator;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -20,14 +22,20 @@ import java.util.concurrent.Future;
 
 /**
  * Reports impression and click to the app's tracking URL, once per push and status (remembered
- * across restarts). Runs on its own thread.
+ * across restarts). Runs on its own thread. A report that fails is kept and sent again with the
+ * next report or at the next {@link OptikpiPush#init}; OptiKPI counts each trackingId + status
+ * once, so a resend is safe.
  */
 final class PushTracker {
   static final String IMPRESSION = "impression";
   static final String CLICK = "click";
 
   private static final String PREFS = "optikpi_push_tracking";
+  private static final String PENDING_PREFS = "optikpi_push_pending";
   private static final int TIMEOUT_MS = 10_000;
+  /** A kept report is dropped after this many failed sends, or when this many are waiting. */
+  static final int MAX_ATTEMPTS = 10;
+  static final int MAX_PENDING = 100;
   private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
 
   private PushTracker() {}
@@ -38,16 +46,81 @@ final class PushTracker {
     String trackingId = PushPayload.trackingId(data);
     OptikpiPush.Config config = OptikpiPush.config();
     if (trackingId == null || config.trackUrl == null) return null;
-    // One thread, in order: an impression is sent before the click of the same tap.
-    return EXECUTOR.submit(() -> send(context, config, data, trackingId, status));
+    Context appContext = context.getApplicationContext();
+    // One thread, in order: an impression is sent before the click of the same tap. The new
+    // report goes first (Android may end the process soon after a push is handled), then the
+    // kept ones, except this one if it just failed.
+    Future<?> report = EXECUTOR.submit(() -> deliver(appContext, config, data, trackingId, status, 1));
+    EXECUTOR.submit(() -> sendPending(appContext, config, status + "_" + trackingId));
+    return report;
   }
 
-  private static void send(
-      Context context, OptikpiPush.Config config, Map<String, String> data, String trackingId, String status) {
-    SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-    String key = status + "_" + trackingId;
-    if (prefs.contains(key)) return;
+  /** Sends the reports kept after a failure. */
+  static void flush(@NonNull Context context) {
+    OptikpiPush.Config config = OptikpiPush.config();
+    if (config.trackUrl == null) return;
+    Context appContext = context.getApplicationContext();
+    EXECUTOR.submit(() -> sendPending(appContext, config, null));
+  }
 
+  private static void deliver(Context context, OptikpiPush.Config config, Map<String, String> data,
+      String trackingId, String status, int attempt) {
+    SharedPreferences sent = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    SharedPreferences pending = context.getSharedPreferences(PENDING_PREFS, Context.MODE_PRIVATE);
+    String key = status + "_" + trackingId;
+    if (sent.contains(key)) {
+      pending.edit().remove(key).apply();
+      return;
+    }
+    if (send(config, data, trackingId, status)) {
+      sent.edit().putBoolean(key, true).apply();
+      pending.edit().remove(key).apply();
+      OptikpiPush.debug(status + " sent for " + trackingId);
+      return;
+    }
+    if (attempt >= MAX_ATTEMPTS || (!pending.contains(key) && pending.getAll().size() >= MAX_PENDING)) {
+      pending.edit().remove(key).apply();
+      Log.w(OptikpiPush.TAG, status + " for " + trackingId + " dropped after " + attempt + " tries");
+      return;
+    }
+    try {
+      JSONObject entry = new JSONObject()
+          .put("status", status)
+          .put("attempt", attempt)
+          .put("data", new JSONObject(data));
+      pending.edit().putString(key, entry.toString()).apply();
+    } catch (Exception e) {
+      Log.w(OptikpiPush.TAG, "Unable to keep a failed report: " + e.getMessage());
+    }
+  }
+
+  private static void sendPending(Context context, OptikpiPush.Config config, @Nullable String skipKey) {
+    SharedPreferences pending = context.getSharedPreferences(PENDING_PREFS, Context.MODE_PRIVATE);
+    for (Map.Entry<String, ?> stored : new HashMap<>(pending.getAll()).entrySet()) {
+      if (stored.getKey().equals(skipKey)) continue;
+      try {
+        JSONObject entry = new JSONObject(String.valueOf(stored.getValue()));
+        Map<String, String> data = new HashMap<>();
+        JSONObject json = entry.getJSONObject("data");
+        for (Iterator<String> keys = json.keys(); keys.hasNext(); ) {
+          String key = keys.next();
+          data.put(key, json.optString(key));
+        }
+        String trackingId = PushPayload.trackingId(data);
+        if (trackingId == null) {
+          pending.edit().remove(stored.getKey()).apply();
+          continue;
+        }
+        deliver(context, config, data, trackingId, entry.getString("status"), entry.optInt("attempt", 1) + 1);
+      } catch (Exception e) {
+        pending.edit().remove(stored.getKey()).apply();
+      }
+    }
+  }
+
+  /** True on a 2xx answer. */
+  private static boolean send(
+      OptikpiPush.Config config, Map<String, String> data, String trackingId, String status) {
     HttpURLConnection connection = null;
     try {
       JSONObject body = new JSONObject()
@@ -60,6 +133,7 @@ final class PushTracker {
       connection.setReadTimeout(TIMEOUT_MS);
       connection.setDoOutput(true);
       connection.setRequestProperty("Content-Type", "application/json");
+      connection.setRequestProperty("x-sdk-version", "optikpi_push-java-android/" + OptikpiPush.VERSION);
       if (config.trackingHeaders != null) {
         for (Map.Entry<String, String> header : config.trackingHeaders.headers(data).entrySet()) {
           connection.setRequestProperty(header.getKey(), header.getValue());
@@ -69,15 +143,13 @@ final class PushTracker {
         out.write(body.toString().getBytes(StandardCharsets.UTF_8));
       }
       int code = connection.getResponseCode();
-      if (code >= 200 && code < 300) {
-        prefs.edit().putBoolean(key, true).apply();
-      } else {
-        Log.w(OptikpiPush.TAG, status + " tracking failed: HTTP " + code);
-      }
+      if (code >= 200 && code < 300) return true;
+      Log.w(OptikpiPush.TAG, status + " tracking failed: HTTP " + code);
     } catch (Exception e) {
       Log.w(OptikpiPush.TAG, status + " tracking error: " + e.getMessage());
     } finally {
       if (connection != null) connection.disconnect();
     }
+    return false;
   }
 }

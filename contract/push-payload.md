@@ -69,6 +69,16 @@ POST <trackUrl>
 - Android also sends the impression when a push it didn't draw (Android drew it in the
   background) is tapped.
 
+The SDKs add `x-sdk-version: optikpi_push-{platform}/{version}` (web: only when `trackUrl` is on
+the site's own origin, so no CORS preflight is needed). A report that fails is sent again later,
+so the endpoint may get the same report more than once.
+
 `trackUrl` is the **operator's** server, which forwards the body to OptiKPI's ingest URL with its
 ingest token (`Authorization: Bearer …`). The token must stay server-side, so the SDK never calls
 OptiKPI directly. OptiKPI counts each `trackingId` + `status` once, so retries are safe.
+
+## Shared test data
+
+[`fixtures/payload-cases.json`](fixtures/payload-cases.json) has the cases every SDK's tests run:
+buttons, button targets, tap target, whether a tap counts as a click, tracking id and carousel
+image. A change to this contract updates them too.

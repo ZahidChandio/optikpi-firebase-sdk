@@ -32,6 +32,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * {@code Application.onCreate}. See the README.
  */
 public final class OptikpiPush {
+  /** Kept equal to java-android/CHANGELOG.md and the release tag (`java-android-v…`, see VersionTest). */
   public static final String VERSION = "0.1.0";
   static final String TAG = "OptikpiPush";
   static final String EXTRA_PAYLOAD = "optikpi_push_payload";
@@ -107,13 +108,74 @@ public final class OptikpiPush {
   }
 
   @Nullable private static volatile Config config;
+  private static volatile boolean isDebug;
+
+  /** Tracking-id keys, left out of a test push so nothing is reported for it. */
+  private static final String[] TRACKING_KEYS = {
+      "analyticsLabel", "analytics_label", "google.analytics.label", "gcm.analytics_label",
+      "trackingId", "notification_id"};
 
   private OptikpiPush() {}
 
   /** Call in {@code Application.onCreate}: pushes can arrive before any activity starts. */
   public static void init(@NonNull Context context, @NonNull Config pushConfig) {
     config = pushConfig;
-    PushNotifier.ensureChannel(context.getApplicationContext());
+    Context appContext = context.getApplicationContext();
+    PushNotifier.ensureChannel(appContext);
+    // Reports that failed earlier (no network, server down) are sent again.
+    PushTracker.flush(appContext);
+    debug("init " + VERSION + ", trackUrl " + pushConfig.trackUrl);
+  }
+
+  /** Logs what the SDK does (pushes, taps, reports) with the tag {@value #TAG}. Off by default. */
+  public static void setDebug(boolean value) {
+    isDebug = value;
+  }
+
+  public static boolean isDebug() {
+    return isDebug;
+  }
+
+  static void debug(@NonNull String message) {
+    if (isDebug) Log.d(TAG, message);
+  }
+
+  /**
+   * Call on logout. Deletes the player's FCM token, so it stops receiving pushes; your server
+   * should clear the stored token too. Firebase makes a new token later and passes it to
+   * {@code onNewToken}: send it to your server only while a player is logged in. The callback
+   * gets true once the token is deleted (on the main thread).
+   */
+  public static void logout(@Nullable LogoutCallback callback) {
+    try {
+      FirebaseMessaging.getInstance().deleteToken().addOnCompleteListener(task -> {
+        debug("logout: token deleted " + task.isSuccessful());
+        if (callback != null) callback.onLogout(task.isSuccessful());
+      });
+    } catch (Exception e) {
+      Log.w(TAG, "FCM token not deleted: " + e.getMessage());
+      if (callback != null) callback.onLogout(false);
+    }
+  }
+
+  public interface LogoutCallback {
+    void onLogout(boolean isTokenDeleted);
+  }
+
+  /**
+   * Draws a push from sample FCM data (the fields in contract/push-payload.md, e.g. title, body,
+   * imageUrl, bannerImageUrl, buttons, url) without Firebase or OptiKPI, to check how it looks
+   * and where its tap and buttons go. Nothing is reported. Runs in the background.
+   */
+  public static void showTest(@NonNull Context context, @NonNull Map<String, String> data) {
+    Context appContext = context.getApplicationContext();
+    Map<String, String> testData = new HashMap<>(data);
+    for (String key : TRACKING_KEYS) testData.remove(key);
+    new Thread(() -> {
+      boolean isShown = PushNotifier.show(appContext, PushPayload.title(testData),
+          PushPayload.body(testData), PushPayload.imageUrl(testData), testData, () -> {});
+      if (!isShown) Log.w(TAG, "Test push not shown: notifications are off or not allowed");
+    }, "optikpi-push-test").start();
   }
 
   @NonNull
@@ -149,6 +211,7 @@ public final class OptikpiPush {
         ? notification.getTitle() : PushPayload.title(data);
     String body = notification != null && notification.getBody() != null
         ? notification.getBody() : PushPayload.body(data);
+    debug("push received, trackingId " + PushPayload.trackingId(data));
     if (body == null && title == null) return;
 
     String imageUrl = PushPayload.imageUrl(data);
@@ -204,6 +267,7 @@ public final class OptikpiPush {
     // A push Android drew itself never reached handleMessage: record its impression now.
     PushTracker.track(appContext, data, PushTracker.IMPRESSION);
 
+    debug("push tapped, button " + buttonIndex + ", trackingId " + PushPayload.trackingId(data));
     Config current = config();
     String target;
     if (buttonIndex >= 0) {

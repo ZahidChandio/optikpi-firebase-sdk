@@ -2,7 +2,7 @@
   "name": "@optikpi/push-web",
   "version": "0.1.0",
   "description": "OptiKPI web push SDK (Firebase Cloud Messaging)",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "main": "optikpi-push.js",
@@ -10,7 +10,7 @@
     ".": "./optikpi-push.js",
     "./optikpi-push-sw.js": "./optikpi-push-sw.js"
   },
-  "files": ["optikpi-push.js", "optikpi-push-sw.js"],
+  "files": ["optikpi-push.js", "optikpi-push-sw.js", "CHANGELOG.md"],
   "peerDependencies": {
     "firebase": ">=10"
   },

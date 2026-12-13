@@ -8,7 +8,15 @@ Package `com.optikpi.push`, minSdk 24, Java 17. Needs Firebase in the app
 
 ## Add it
 
-Include the module, pinned to a release tag or commit (for example as a git submodule):
+Include the module, pinned to a release tag `java-android-v{version}` (see
+[`CHANGELOG.md`](CHANGELOG.md)), for example as a git submodule:
+
+```bash
+git submodule add https://github.com/gamingcrafts/optikpi-firebase-sdk.git third_party/optikpi-firebase-sdk
+git -C third_party/optikpi-firebase-sdk checkout java-android-v0.1.0
+```
+
+Then:
 
 ```kotlin
 // settings.gradle.kts
@@ -25,7 +33,7 @@ dependencies { implementation(project(":optikpi-push")) }
 
 ```java
 OptikpiPush.init(this, new OptikpiPush.Config.Builder()
-    .trackUrl("https://your-site.example/api/push/track")  // your server, step 4
+    .trackUrl("https://your-site.example/api/push/track")  // your server, step 5
     .smallIcon(R.drawable.ic_stat_notification)           // white on transparent; default: a bell
     .launchActivity(MainActivity.class)                   // defaults to the launcher activity
     .appLinks(Map.of("deposit", "/wallet/deposit"))       // app://deposit button links
@@ -61,10 +69,22 @@ first opened it, which was already handled.
 OptikpiPush.getToken(token -> { if (token != null) sendTokenToYourServer(token); });
 ```
 
-**4. Your server** saves the token as the player's `android_push_token` in the customer profile
+**4. On logout**, delete the token, and have your server clear it:
+
+```java
+OptikpiPush.logout(isDeleted -> { /* optional */ });
+```
+
+Firebase later makes a new token and passes it to `onNewToken`: send it to your server only while
+a player is logged in (step 3 sends it again after the next login).
+
+**5. Your server** saves the token as the player's `android_push_token` in the customer profile
 it sends OptiKPI (and clears it on logout), and serves `trackUrl`: it forwards the JSON body to
 OptiKPI's ingest URL with `Authorization: Bearer <ingest token>`. The token stays on the server.
-Use `trackingHeaders(data -> Map.of(...))` to add headers your endpoint needs.
+Use `trackingHeaders(data -> Map.of(...))` to add headers your endpoint needs. Every report
+carries `x-sdk-version: optikpi_push-java-android/{version}`. A report that fails (no network,
+server down) is kept and sent again with the next report or at the next `init`, so the endpoint
+may get the same report more than once; OptiKPI counts it once.
 
 ### Already have a FirebaseMessagingService?
 
@@ -79,6 +99,21 @@ Only one service gets FCM messages. Remove the SDK's and call it from yours:
 @Override public void onNewToken(String token) { OptikpiPush.handleNewToken(token); }
 ```
 
+## Debug and test
+
+- `OptikpiPush.setDebug(true)` logs pushes, taps and reports with the `OptikpiPush` tag.
+- `OptikpiPush.showTest(context, data)` draws a push from sample FCM data, without Firebase or
+  OptiKPI, to check how it looks and where its tap and buttons go. Nothing is reported:
+
+```java
+OptikpiPush.showTest(this, Map.of(
+    "title", "Welcome bonus",
+    "body", "Deposit today for 50 free spins",
+    "bannerImageUrl", "https://picsum.photos/720/360",
+    "url", "/promotions",
+    "buttons", "[{\"label\":\"Deposit\",\"action\":{\"type\":\"deeplink\",\"value\":\"app://deposit\"}}]"));
+```
+
 ## Not in 0.1
 
 Timer, progress-bar, carousel and banner-overlay pushes are drawn as plain pushes (a carousel
@@ -91,3 +126,6 @@ JDK 17 or 21:
 ```bash
 ./gradlew :library:testDebugUnitTest :library:assembleRelease
 ```
+
+The unit tests include the payload cases every push SDK shares
+([`../contract/fixtures/payload-cases.json`](../contract/fixtures/payload-cases.json)).

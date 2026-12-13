@@ -14,11 +14,21 @@
 (function (root) {
   "use strict";
 
+  /** Kept equal to package.json, CHANGELOG.md and the release tag (`js-v…`). */
+  const SDK_VERSION = "0.1.0";
   const FIREBASE_VERSION = "12.18.0";
   const BUTTON_ACTION_PREFIX = "optikpi_push_button_";
   const BUTTON_TYPES = new Set(["deeplink", "url", "dismiss", "custom"]);
+  /** Waits between the tries of one report; after the last, it's queued for the next event. */
+  const RETRY_DELAYS_MS = [1000, 3000];
+  /** A queued report is dropped after this many failed sends, or when the queue is full. */
+  const MAX_QUEUED_ATTEMPTS = 10;
+  const MAX_QUEUED_EVENTS = 100;
+  const DB_NAME = "optikpi-push";
+  const DB_STORE = "pendingEvents";
 
   const config = {
+    debug: false,
     trackUrl: null,
     defaultPath: "/",
     // `app://<name>` deep links → page path, e.g. { deposit: "/wallet/deposit" }.
@@ -180,7 +190,128 @@
     }
   }
 
+  // ---------- Logging ----------
+
+  function debugLog(...args) {
+    if (config.debug) console.debug("[OptikpiPush]", ...args);
+  }
+
   // ---------- Tracking ----------
+
+  /**
+   * `x-sdk-version` on a same-origin `trackUrl` only: on another origin a custom header needs a
+   * CORS preflight the operator's endpoint may not allow, which would block every report.
+   */
+  function trackHeaders(trackUrl, origin) {
+    const headers = { "Content-Type": "application/json" };
+    try {
+      if (new URL(trackUrl, origin).origin === origin) {
+        headers["x-sdk-version"] = `optikpi_push-web/${SDK_VERSION}`;
+      }
+    } catch {
+      // Invalid URL: fetch reports it.
+    }
+    return headers;
+  }
+
+  function postEvent(event) {
+    return fetch(config.trackUrl, {
+      method: "POST",
+      headers: trackHeaders(config.trackUrl, origin()),
+      body: JSON.stringify({ trackingId: event.trackingId, status: event.status, platform: "web" }),
+    }).then((response) => {
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    });
+  }
+
+  function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  /** True once sent; tries `1 + delays.length` times. */
+  async function postWithRetry(event, delays = RETRY_DELAYS_MS) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await postEvent(event);
+        debugLog(`${event.status} sent`, event.trackingId);
+        return true;
+      } catch (error) {
+        if (attempt >= delays.length) {
+          console.warn(`[OptikpiPush] ${event.status} tracking failed:`, error?.message ?? error);
+          return false;
+        }
+        await sleep(delays[attempt]);
+      }
+    }
+  }
+
+  // Reports that failed every try wait in IndexedDB and are sent with the next push, tap or
+  // worker start. OptiKPI counts each trackingId + status once, so a resend is safe.
+
+  function withStore(mode, use) {
+    return new Promise((resolve, reject) => {
+      if (!root.indexedDB) return reject(new Error("IndexedDB unavailable"));
+      const open = root.indexedDB.open(DB_NAME, 1);
+      open.onupgradeneeded = () => open.result.createObjectStore(DB_STORE);
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const db = open.result;
+        const transaction = db.transaction(DB_STORE, mode);
+        const request = use(transaction.objectStore(DB_STORE));
+        transaction.oncomplete = () => {
+          db.close();
+          resolve(request?.result);
+        };
+        transaction.onerror = transaction.onabort = () => {
+          db.close();
+          reject(transaction.error);
+        };
+      };
+    }).catch((error) => {
+      debugLog("event queue unavailable:", error?.message ?? error);
+      return undefined;
+    });
+  }
+
+  function queueEvent(event) {
+    if (event.attempts >= MAX_QUEUED_ATTEMPTS) return Promise.resolve();
+    return withStore("readwrite", (store) => {
+      const key = `${event.status}:${event.trackingId}`;
+      const count = store.count();
+      count.onsuccess = () => {
+        if (count.result < MAX_QUEUED_EVENTS) store.put(event, key);
+      };
+      return count;
+    });
+  }
+
+  function unqueueEvent(event) {
+    return withStore("readwrite", (store) => store.delete(`${event.status}:${event.trackingId}`));
+  }
+
+  let flushing = null;
+
+  /** Sends the queued reports once each (no waits: it runs inside another event's lifetime). */
+  function flushQueuedEvents() {
+    if (!config.trackUrl) return Promise.resolve();
+    if (flushing) return flushing;
+    flushing = withStore("readonly", (store) => store.getAll())
+      .then(async (events) => {
+        for (const event of events ?? []) {
+          const key = `${event.status}:${event.trackingId}`;
+          if (await postWithRetry(event, [])) {
+            reportedEvents.add(key);
+            await unqueueEvent(event);
+          } else {
+            await queueEvent({ ...event, attempts: (event.attempts ?? 1) + 1 });
+          }
+        }
+      })
+      .finally(() => {
+        flushing = null;
+      });
+    return flushing;
+  }
 
   function sendTrackEvent(trackingId, status) {
     const cacheKey = `${status}:${trackingId}`;
@@ -188,21 +319,16 @@
       return Promise.resolve();
     }
     reportedEvents.add(cacheKey);
+    const event = { trackingId, status, attempts: 1 };
 
-    return fetch(config.trackUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ trackingId, status, platform: "web" }),
-    })
-      .then((response) => {
-        if (response.ok) return;
+    return Promise.all([
+      flushQueuedEvents(),
+      postWithRetry(event).then((isSent) => {
+        if (isSent) return;
         reportedEvents.delete(cacheKey);
-        console.warn(`[OptikpiPush] ${status} tracking failed:`, response.status);
-      })
-      .catch((error) => {
-        reportedEvents.delete(cacheKey);
-        console.warn(`[OptikpiPush] ${status} tracking error:`, error);
-      });
+        return queueEvent(event);
+      }),
+    ]);
   }
 
   // ---------- Service worker ----------
@@ -260,15 +386,16 @@
     return root.clients.openWindow(absoluteUrl);
   }
 
-  function showPush(payload) {
-    const trackingId = getTrackingIdFromPayload(payload);
+  function showPush(payload, { isTest = false } = {}) {
+    // A test push carries no tracking id, so neither its impression nor its click is reported.
+    const trackingId = isTest ? null : getTrackingIdFromPayload(payload);
     // Browsers show at most Notification.maxActions buttons (often 2; Safari shows none).
     const buttons = readPushButtons(payload.data).slice(0, root.Notification?.maxActions ?? 2);
 
     return root.registration
       .showNotification(payload.notification?.title || payload.data?.title || "", {
         // Every open tab forwards a foreground push here: one tag keeps it one notification.
-        tag: payload.messageId || trackingId || undefined,
+        tag: payload.messageId || trackingId || (isTest ? "optikpi-test" : undefined),
         body: payload.notification?.body || payload.data?.body || "",
         // OptiKPI's single push picture is an icon; `bannerImageUrl` is the large banner image.
         icon:
@@ -319,6 +446,7 @@
   }
 
   function onBackgroundMessage(payload) {
+    debugLog("background push", payload.messageId, getTrackingIdFromPayload(payload));
     if (payload.notification && isFullyDrawnByFirebase(payload)) {
       return sendTrackEvent(getTrackingIdFromPayload(payload), "impression");
     }
@@ -391,6 +519,7 @@
   function init(options) {
     if (!options?.firebaseConfig) throw new Error("OptikpiPushSW.init: firebaseConfig is required");
     Object.assign(config, {
+      debug: Boolean(options.debug),
       trackUrl: options.trackUrl ?? null,
       defaultPath: options.defaultPath ?? "/",
       appLinks: options.appLinks ?? {},
@@ -409,13 +538,21 @@
     root.firebase.messaging().onBackgroundMessage(onBackgroundMessage);
 
     root.addEventListener("install", () => root.skipWaiting());
-    root.addEventListener("activate", (event) => event.waitUntil(root.clients.claim()));
+    root.addEventListener("activate", (event) =>
+      event.waitUntil(Promise.all([root.clients.claim(), flushQueuedEvents()]))
+    );
     root.addEventListener("message", (event) => {
       if (event.data?.type === "SKIP_WAITING") root.skipWaiting();
       if (event.data?.type === "OPTIKPI_SHOW_PUSH" && event.data.payload) {
+        debugLog("foreground push", event.data.payload.messageId);
         event.waitUntil(showPush(event.data.payload));
       }
+      // showTestPush on the page: drawn like a real push, but nothing is reported.
+      if (event.data?.type === "OPTIKPI_SHOW_TEST_PUSH" && event.data.payload) {
+        event.waitUntil(showPush(event.data.payload, { isTest: true }));
+      }
     });
+    debugLog(`service worker SDK ${SDK_VERSION} ready; trackUrl:`, config.trackUrl);
   }
 
   const api = {
@@ -429,6 +566,8 @@
     firstCarouselImage,
     tapDetails,
     isFullyDrawnByFirebase,
+    trackHeaders,
+    version: SDK_VERSION,
   };
   root.OptikpiPushSW = api;
   if (typeof module !== "undefined") module.exports = api;

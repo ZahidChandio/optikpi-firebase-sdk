@@ -1,7 +1,7 @@
 /*
  * OptiKPI web push: page side (ES module; needs the `firebase` npm package).
  *
- *   import { initOptikpiPush } from "@optikpi/push-web";
+ *   import { initOptikpiPush } from "./optikpi-push.js";
  *   const token = await initOptikpiPush({ firebaseConfig, vapidKey });
  *   // Send `token` to your server, which adds it to the player's OptiKPI profile.
  *
@@ -12,7 +12,10 @@
 import { getApps, initializeApp } from "firebase/app";
 import { getMessaging, getToken, isSupported } from "firebase/messaging";
 
+/** Kept equal to optikpi-push-sw.js, package.json, CHANGELOG.md and the release tag (`js-v…`). */
+export const OPTIKPI_PUSH_VERSION = "0.1.0";
 const FIREBASE_APP_NAME = "optikpi-push";
+const DEFAULT_SERVICE_WORKER_PATH = "/firebase-messaging-sw.js";
 let setUpPromise = null;
 let isClickListenerAdded = false;
 let navigateOnClick = defaultNavigate;
@@ -125,7 +128,7 @@ async function setUp({ firebaseConfig, serviceWorkerPath }) {
 export async function initOptikpiPush({
   firebaseConfig,
   vapidKey,
-  serviceWorkerPath = "/firebase-messaging-sw.js",
+  serviceWorkerPath = DEFAULT_SERVICE_WORKER_PATH,
 }) {
   if (typeof Notification === "undefined" || typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
     throw new Error("This browser does not support web push.");
@@ -152,4 +155,47 @@ export async function initOptikpiPush({
     throw new Error("No FCM token returned. Check the Firebase config and VAPID key.");
   }
   return token;
+}
+
+/** The registration of the SDK's worker, or undefined when it was never registered. */
+async function findRegistration(serviceWorkerPath) {
+  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return undefined;
+  const scriptUrl = new URL(serviceWorkerPath, window.location.href).href;
+  const registrations = await navigator.serviceWorker.getRegistrations();
+  return registrations.find((registration) =>
+    [registration.active, registration.waiting, registration.installing].some(
+      (worker) => worker?.scriptURL === scriptUrl
+    )
+  );
+}
+
+/**
+ * Call on logout. Ends this browser's push subscription, so the FCM token your server stored for
+ * the player stops receiving pushes; your server should clear it too. After the next login,
+ * initOptikpiPush returns a new token. Resolves with true when a subscription was ended.
+ * @param {{ serviceWorkerPath?: string }} [options]
+ * @returns {Promise<boolean>}
+ */
+export async function logoutOptikpiPush({ serviceWorkerPath = DEFAULT_SERVICE_WORKER_PATH } = {}) {
+  const registration = await findRegistration(serviceWorkerPath);
+  const subscription = await registration?.pushManager.getSubscription();
+  if (!subscription) return false;
+  return subscription.unsubscribe();
+}
+
+/**
+ * Draws a push from a sample payload (`{ notification?, data }`, as in
+ * contract/push-payload.md) without Firebase or OptiKPI, to check how it looks and where its tap
+ * and buttons go. Nothing is reported. Needs notification permission and the worker registered.
+ * @param {{ notification?: object, data?: Record<string, string> }} payload
+ * @param {{ serviceWorkerPath?: string }} [options]
+ */
+export async function showTestPush(payload, { serviceWorkerPath = DEFAULT_SERVICE_WORKER_PATH } = {}) {
+  if (typeof Notification === "undefined" || Notification.permission !== "granted") {
+    throw new Error("Notification permission is not granted.");
+  }
+  const registration = await findRegistration(serviceWorkerPath);
+  const worker = registration?.active;
+  if (!worker) throw new Error("The OptiKPI service worker isn't registered yet: call initOptikpiPush first.");
+  worker.postMessage({ type: "OPTIKPI_SHOW_TEST_PUSH", payload });
 }

@@ -1,0 +1,77 @@
+{
+  "$comment": "Shared payload cases (see ../push-payload.md). Every push SDK's tests read this file and must give the same answers. Platform-only fields (Android's ctaLink, notification_id; web's fcmOptions.link) are tested in each SDK's own tests.",
+
+  "buttons": [
+    {
+      "name": "decodes the JSON string, trims labels and drops invalid entries",
+      "data": {
+        "buttons": "[{\"label\":\" Deposit \",\"action\":{\"type\":\"deeplink\",\"value\":\"app://deposit\"}},{\"label\":\"\",\"action\":{\"type\":\"url\",\"value\":\"https://x.example\"}},{\"label\":\"Unknown\",\"action\":{\"type\":\"launch\"}},{\"label\":\"Wallet\",\"action\":{\"type\":\"custom\",\"customData\":[{\"key\":\"type\",\"value\":\"wallet\"},{\"value\":\"no key\"}]}},{\"label\":\"Later\",\"action\":{\"type\":\"dismiss\"}}]"
+      },
+      "expected": [
+        { "label": "Deposit", "type": "deeplink", "value": "app://deposit", "customData": {} },
+        { "label": "Wallet", "type": "custom", "value": "", "customData": { "type": "wallet" } },
+        { "label": "Later", "type": "dismiss", "value": "", "customData": {} }
+      ]
+    },
+    { "name": "not JSON", "data": { "buttons": "not json" }, "expected": [] },
+    { "name": "not an array", "data": { "buttons": "{\"label\":\"Go\"}" }, "expected": [] },
+    { "name": "no buttons field", "data": {}, "expected": [] }
+  ],
+
+  "buttonTargets": {
+    "appLinks": { "deposit": "/wallet/deposit" },
+    "customActionRoutes": { "wallet": "/wallet" },
+    "cases": [
+      { "action": { "type": "deeplink", "value": "app://Deposit" }, "expected": "/wallet/deposit" },
+      { "action": { "type": "deeplink", "value": "app://unknown" }, "expected": null },
+      { "action": { "type": "deeplink", "value": "/games" }, "expected": "/games" },
+      { "action": { "type": "deeplink", "value": " https://x.example/a " }, "expected": "https://x.example/a" },
+      { "action": { "type": "deeplink", "value": "myapp://host/promo" }, "expected": "/promo" },
+      { "action": { "type": "deeplink", "value": "" }, "expected": null },
+      { "action": { "type": "url", "value": "https://x.example/a" }, "expected": "https://x.example/a" },
+      { "action": { "type": "url", "value": "javascript:alert(1)" }, "expected": null },
+      { "action": { "type": "url", "value": "ftp://x.example/a" }, "expected": null },
+      { "action": { "type": "custom", "customData": [{ "key": "type", "value": "wallet" }] }, "expected": "/wallet" },
+      { "action": { "type": "custom", "customData": [{ "key": "type", "value": "missing" }] }, "expected": null },
+      {
+        "action": { "type": "custom", "customData": [{ "key": "type", "value": "openHtmlLink" }, { "key": "supplemental", "value": "https://x.example" }] },
+        "expected": "https://x.example"
+      },
+      {
+        "action": { "type": "custom", "customData": [{ "key": "type", "value": "openHtmlLink" }, { "key": "supplemental", "value": "not a url" }] },
+        "expected": null
+      },
+      { "action": { "type": "dismiss" }, "expected": null }
+    ]
+  },
+
+  "tapTarget": [
+    { "data": { "url": "/games", "click_action": "/other", "clickLink": "https://r.example/x" }, "expected": "/games" },
+    { "data": { "click_action": "/other", "clickLink": "https://r.example/x" }, "expected": "/other" },
+    { "data": { "clickLink": "https://r.example/x" }, "expected": "https://r.example/x" },
+    { "data": { "url": "  " }, "expected": null },
+    { "data": {}, "expected": null }
+  ],
+
+  "trackTapClick": [
+    { "name": "the campaign redirect records the click itself", "data": { "clickLink": "https://r.example/x" }, "expected": false },
+    { "name": "url wins over the redirect", "data": { "url": "/games", "clickLink": "https://r.example/x" }, "expected": true },
+    { "name": "click_action wins over the redirect", "data": { "click_action": "/a", "clickLink": "https://r.example/x" }, "expected": true },
+    { "name": "no target", "data": {}, "expected": true }
+  ],
+
+  "trackingId": [
+    { "data": { "analyticsLabel": " t1 ", "trackingId": "t9" }, "expected": "t1" },
+    { "data": { "analytics_label": "t2" }, "expected": "t2" },
+    { "data": { "trackingId": "t3" }, "expected": "t3" },
+    { "data": { "analyticsLabel": "  " }, "expected": null },
+    { "data": {}, "expected": null }
+  ],
+
+  "carouselImage": [
+    { "data": { "carousel": "{\"transition\":\"slide\",\"images\":[\"\",\"ftp://a/b.png\",\"https://img/1.png\"]}" }, "expected": "https://img/1.png" },
+    { "data": { "carousel": "{\"images\":[]}" }, "expected": null },
+    { "data": { "carousel": "broken" }, "expected": null },
+    { "data": {}, "expected": null }
+  ]
+}
