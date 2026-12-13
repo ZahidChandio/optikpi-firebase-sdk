@@ -14,8 +14,9 @@ open its target, report impression and click, and hand the FCM token to the oper
 When an SDK and the casino app disagree on how a push should look or behave, the casino app is
 right unless OptiKPI says otherwise.
 
-The casino app's repository is private, so it isn't linked here. Once the SDKs are released, the
-casino app moves onto them, in a pull request on its own repo.
+The casino app is [`gamingcrafts/optikpi_casino_app`](https://github.com/gamingcrafts/optikpi_casino_app)
+(private). Once the SDKs are released, the casino app moves onto them, in a pull request on its
+own repo.
 
 ## The pattern these SDKs follow
 
