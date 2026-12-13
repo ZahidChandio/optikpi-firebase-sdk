@@ -1,0 +1,23 @@
+package com.optikpi.push;
+
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import org.junit.Test;
+
+public class PushTrackerTest {
+  private static final long NOW = 1_767_225_600_000L;
+
+  @Test
+  public void sentReportsAreForgottenAfter30Days() {
+    assertFalse(PushTracker.isExpired(NOW - 1000, NOW));
+    assertFalse(PushTracker.isExpired(NOW - PushTracker.SENT_KEEP_MS, NOW));
+    assertTrue(PushTracker.isExpired(NOW - PushTracker.SENT_KEEP_MS - 1, NOW));
+  }
+
+  @Test
+  public void entriesFromOlderBuildsAreForgotten() {
+    assertTrue(PushTracker.isExpired(Boolean.TRUE, NOW));
+    assertTrue(PushTracker.isExpired(null, NOW));
+  }
+}

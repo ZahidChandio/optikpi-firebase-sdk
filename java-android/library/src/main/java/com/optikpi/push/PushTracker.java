@@ -36,6 +36,11 @@ final class PushTracker {
   /** A kept report is dropped after this many failed sends, or when this many are waiting. */
   static final int MAX_ATTEMPTS = 10;
   static final int MAX_PENDING = 100;
+  /**
+   * How long a sent report is remembered, so a re-delivered push isn't reported twice. OptiKPI
+   * dedupes too; this only keeps the list from growing forever.
+   */
+  static final long SENT_KEEP_MS = 30L * 24 * 60 * 60 * 1000;
   private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
 
   private PushTracker() {}
@@ -55,12 +60,31 @@ final class PushTracker {
     return report;
   }
 
-  /** Sends the reports kept after a failure. */
+  /** Sends the reports kept after a failure, and forgets sent reports older than 30 days. */
   static void flush(@NonNull Context context) {
+    Context appContext = context.getApplicationContext();
+    EXECUTOR.submit(() -> forgetOldSent(appContext, System.currentTimeMillis()));
     OptikpiPush.Config config = OptikpiPush.config();
     if (config.trackUrl == null) return;
-    Context appContext = context.getApplicationContext();
     EXECUTOR.submit(() -> sendPending(appContext, config, null));
+  }
+
+  private static void forgetOldSent(Context context, long now) {
+    SharedPreferences sent = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    SharedPreferences.Editor editor = sent.edit();
+    boolean isChanged = false;
+    for (Map.Entry<String, ?> entry : sent.getAll().entrySet()) {
+      if (isExpired(entry.getValue(), now)) {
+        editor.remove(entry.getKey());
+        isChanged = true;
+      }
+    }
+    if (isChanged) editor.apply();
+  }
+
+  /** A sent-report entry holds its send time; anything else is from an older build. */
+  static boolean isExpired(@Nullable Object sentAt, long now) {
+    return !(sentAt instanceof Long) || now - (Long) sentAt > SENT_KEEP_MS;
   }
 
   private static void deliver(Context context, OptikpiPush.Config config, Map<String, String> data,
@@ -73,7 +97,7 @@ final class PushTracker {
       return;
     }
     if (send(config, data, trackingId, status)) {
-      sent.edit().putBoolean(key, true).apply();
+      sent.edit().putLong(key, System.currentTimeMillis()).apply();
       pending.edit().remove(key).apply();
       OptikpiPush.debug(status + " sent for " + trackingId);
       return;

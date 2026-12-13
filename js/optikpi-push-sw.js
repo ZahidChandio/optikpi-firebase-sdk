@@ -296,8 +296,9 @@
   // ---------- Tracking ----------
 
   /**
-   * `x-sdk-version` on a same-origin `trackUrl` only: on another origin a custom header needs a
-   * CORS preflight the operator's endpoint may not allow, which would block every report.
+   * `x-sdk-version` on a same-origin `trackUrl` only. On another origin the JSON body already
+   * needs a CORS preflight, so the endpoint must allow POST with `Content-Type`; leaving out the
+   * custom header means it doesn't also have to allow `x-sdk-version`.
    */
   function trackHeaders(trackUrl, origin) {
     const headers = { "Content-Type": "application/json" };
@@ -370,15 +371,30 @@
     });
   }
 
+  /**
+   * Keeps a failed report for later. One that has failed MAX_QUEUED_ATTEMPTS sends is dropped
+   * (also from the queue, where an earlier try may sit), and a new one is dropped when the queue
+   * is full; a report already queued is always updated.
+   */
   function queueEvent(event) {
-    if (event.attempts >= MAX_QUEUED_ATTEMPTS) return Promise.resolve();
+    if (event.attempts >= MAX_QUEUED_ATTEMPTS) {
+      debugLog(`${event.status} dropped after ${event.attempts} tries`, event.trackingId);
+      return unqueueEvent(event);
+    }
     return withStore("readwrite", (store) => {
       const key = `${event.status}:${event.trackingId}`;
-      const count = store.count();
-      count.onsuccess = () => {
-        if (count.result < MAX_QUEUED_EVENTS) store.put(event, key);
+      const existing = store.getKey(key);
+      existing.onsuccess = () => {
+        if (existing.result !== undefined) {
+          store.put(event, key);
+          return;
+        }
+        const count = store.count();
+        count.onsuccess = () => {
+          if (count.result < MAX_QUEUED_EVENTS) store.put(event, key);
+        };
       };
-      return count;
+      return existing;
     });
   }
 

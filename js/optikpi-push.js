@@ -10,7 +10,7 @@
  * the same as background ones.
  */
 import { getApps, initializeApp } from "firebase/app";
-import { getMessaging, getToken, isSupported } from "firebase/messaging";
+import { deleteToken, getMessaging, getToken, isSupported } from "firebase/messaging";
 
 /** Kept equal to optikpi-push-sw.js, package.json, CHANGELOG.md and the release tag (`js-v…`). */
 export const OPTIKPI_PUSH_VERSION = "0.1.0";
@@ -53,16 +53,14 @@ export function listenForNotificationClicks(navigate) {
   });
 }
 
-/** Registers the worker and, when an update is waiting, activates it (the page then reloads). */
+/**
+ * Registers the worker and, when an update is waiting, activates it. The page isn't reloaded:
+ * the new worker takes over open pages itself (clients.claim), and a reload could cut into the
+ * host's own flow, such as a login.
+ */
 async function registerServiceWorker(path) {
   const registration = await navigator.serviceWorker.register(path);
-
-  if (registration.waiting && navigator.serviceWorker.controller) {
-    navigator.serviceWorker.addEventListener("controllerchange", () => window.location.reload(), {
-      once: true,
-    });
-    registration.waiting.postMessage({ type: "SKIP_WAITING" });
-  }
+  registration.waiting?.postMessage({ type: "SKIP_WAITING" });
 
   // Wait for this registration, not navigator.serviceWorker.ready: `ready` only resolves for a
   // worker whose scope covers the current page, so a worker at a nested path would never count.
@@ -170,13 +168,24 @@ async function findRegistration(serviceWorkerPath) {
 }
 
 /**
- * Call on logout. Ends this browser's push subscription, so the FCM token your server stored for
- * the player stops receiving pushes; your server should clear it too. After the next login,
- * initOptikpiPush returns a new token. Resolves with true when a subscription was ended.
+ * Call on logout. Deletes the player's FCM token, so it stops receiving pushes; your server should
+ * clear the stored token too. After the next login, initOptikpiPush returns a new token. Resolves
+ * with true when a token or subscription was ended.
+ *
+ * When initOptikpiPush ran on this page, the token is deleted at Firebase as well. Otherwise (a
+ * fresh page load) the browser's push subscription is ended, which stops the token working too.
  * @param {{ serviceWorkerPath?: string }} [options]
  * @returns {Promise<boolean>}
  */
 export async function logoutOptikpiPush({ serviceWorkerPath = DEFAULT_SERVICE_WORKER_PATH } = {}) {
+  const setUp = await setUpPromise?.catch(() => null);
+  if (setUp) {
+    try {
+      return await deleteToken(setUp.messaging);
+    } catch {
+      // Firebase couldn't be reached: end the subscription below, which stops the token anyway.
+    }
+  }
   const registration = await findRegistration(serviceWorkerPath);
   const subscription = await registration?.pushManager.getSubscription();
   if (!subscription) return false;

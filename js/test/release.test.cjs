@@ -18,7 +18,7 @@ test("the version is the same in both scripts, package.json and the CHANGELOG", 
   assert.equal(changelogVersion, packageVersion);
 });
 
-test("x-sdk-version is only sent to a same-origin trackUrl (no CORS preflight)", () => {
+test("x-sdk-version is only sent to a same-origin trackUrl (so CORS needs only Content-Type)", () => {
   const origin = "https://casino.example";
   assert.equal(sw.trackHeaders("/api/push/track", origin)["x-sdk-version"], `optikpi_push-web/${sw.version}`);
   assert.equal(sw.trackHeaders("https://api.other.example/track", origin)["x-sdk-version"], undefined);
