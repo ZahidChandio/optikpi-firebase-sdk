@@ -31,7 +31,9 @@ export type PushData = Record<string, unknown>;
 
 export interface PushButton {
   label: string;
-  action: { type: string; value?: string } | null;
+  type: "deeplink" | "url" | "custom" | "dismiss" | string;
+  value: string;
+  customData: Record<string, string>;
 }
 
 export type PushStyleType = "plain" | "timer" | "progress" | "carousel" | "bannerOverlay";

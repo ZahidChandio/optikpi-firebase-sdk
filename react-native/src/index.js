@@ -53,7 +53,9 @@ let isStarted = false;
 let pendingTargets = [];
 /** Taps already handled ("notificationId:actionId"), since one tap can arrive twice. */
 const handledTaps = new Set();
-let nextId = Date.now() % 1000000;
+let nextId = 0;
+/** Tells this JS runtime's ids apart from a background (headless) runtime's. */
+const runId = Math.random().toString(36).slice(2, 8);
 
 function getTracker() {
   if (!tracker) {
@@ -180,7 +182,7 @@ async function showTest(data) {
 async function draw(data, title, body, imageUrl) {
   await ensureChannel();
   const notification = buildNotification({
-    id: `optikpi_${nextId++}`,
+    id: `optikpi_${runId}_${nextId++}`,
     data,
     title,
     body,

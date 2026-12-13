@@ -83,8 +83,8 @@ it sends OptiKPI (and clears it on logout), and serves `trackUrl`: it forwards t
 OptiKPI's ingest URL with `Authorization: Bearer <ingest token>`. The token stays on the server.
 Use `trackingHeaders(data -> Map.of(...))` to add headers your endpoint needs. Every report
 carries `x-sdk-version: optikpi_push-java-android/{version}`. A report that fails (no network,
-server down) is kept and sent again with the next report or at the next `init`, so the endpoint
-may get the same report more than once; OptiKPI counts it once.
+server down) is kept and sent again after the next report that gets through, or at the next
+`init`, so the endpoint may get the same report more than once; OptiKPI counts it once.
 
 ### Already have a FirebaseMessagingService?
 
@@ -114,10 +114,18 @@ OptikpiPush.showTest(this, Map.of(
     "buttons", "[{\"label\":\"Deposit\",\"action\":{\"type\":\"deeplink\",\"value\":\"app://deposit\"}}]"));
 ```
 
-## Not in 0.1
+## Push styles
 
-Timer, progress-bar, carousel and banner-overlay pushes are drawn as plain pushes (a carousel
-shows its first image as the banner).
+The fields are in [`../contract/push-payload.md`](../contract/push-payload.md#push-styles)
+(proposed names, for OptiKPI to confirm).
+
+- **Timer**: a live countdown in the header; the push is removed at the end, and one that arrives
+  after its end isn't shown.
+- **Progress**: a progress bar.
+- **Carousel**: the images flip in the expanded notification (up to 5, every `intervalMs`).
+- **Banner overlay**: title and body drawn over the banner in the expanded notification.
+
+Only pushes the SDK draws get styles, so OptiKPI should send them to Android as data-only pushes.
 
 ## Build and test
 

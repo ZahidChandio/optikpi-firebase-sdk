@@ -1,7 +1,7 @@
 # OptiKPI push payload
 
 What OptiKPI sends through Firebase Cloud Messaging (FCM), and what every OptiKPI push SDK
-(web and Java Android; Flutter to follow) reads. FCM `data` values are always **strings**:
+(web, Java Android, Flutter, React Native and the iOS extension) reads. FCM `data` values are always **strings**:
 arrays and objects arrive JSON-encoded.
 
 ## Message shape
@@ -106,9 +106,13 @@ POST <trackUrl>
 - Android also sends the impression when a push it didn't draw (Android drew it in the
   background) is tapped.
 
-The SDKs add `x-sdk-version: optikpi_push-{platform}/{version}` (web: only when `trackUrl` is on
-the site's own origin, so no CORS preflight is needed). A report that fails is sent again later,
-so the endpoint may get the same report more than once.
+The SDKs add `x-sdk-version: optikpi_push-{platform}/{version}`, with platform `web`,
+`java-android`, `flutter`, `react-native` or `ios-extension`. The web SDK adds it only when
+`trackUrl` is on the site's own origin, because a custom header on a cross-origin request must be
+allowed by the endpoint's CORS response. A report that fails is kept and sent again later: the apps send
+kept reports after the next report that gets through, the web SDK with the next report, and all
+stop at the first kept report that fails, so a down endpoint isn't hit with every kept report at
+once. The endpoint may get the same report more than once.
 
 `trackUrl` is the **operator's** server, which forwards the body to OptiKPI's ingest URL with its
 ingest token (`Authorization: Bearer …`). The token must stay server-side, so the SDK never calls

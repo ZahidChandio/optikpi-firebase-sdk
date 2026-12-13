@@ -3,9 +3,9 @@
 ## 0.1.0
 
 First web release, on Firebase Cloud Messaging. Replaces the earlier VAPID SDK (`optikpi-push-sdk.js`).
-- Draws background and foreground pushes the same way, with action buttons (up to the browser's `Notification.maxActions`) and banner image. A carousel shows its first image.
+- Draws background and foreground pushes the same way, with action buttons (up to the browser's `Notification.maxActions`) and banner image. A carousel shows its first image. Timer and progress pushes add a text line under the body (field names proposed, for OptiKPI to confirm).
 - Opens a tap's or button's target in an open tab with the site's router (`listenForNotificationClicks`), else in a new tab.
-- Reports impression and click to the operator's `trackUrl`, once per push and status, retrying twice and then keeping the report in IndexedDB until the next push, tap or worker start.
+- Reports impression and click to the operator's `trackUrl`, once per push and status, retrying twice and then keeping the report in IndexedDB; kept reports are sent with the next report, stopping at the first that fails.
 - `logoutOptikpiPush()` ends the browser's push subscription on logout.
 - `showTestPush(payload)` draws a sample push without Firebase or OptiKPI; nothing is reported.
 - `debug: true` in `OptikpiPushSW.init` logs with the `[OptikpiPush]` prefix.
