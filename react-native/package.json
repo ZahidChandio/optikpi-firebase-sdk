@@ -1,0 +1,21 @@
+{
+  "name": "@optikpi/push-react-native",
+  "version": "0.1.0",
+  "description": "OptiKPI push notifications for React Native (Firebase Cloud Messaging and Notifee)",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "src/index.js",
+  "types": "index.d.ts",
+  "files": ["src", "index.d.ts", "CHANGELOG.md", "LICENSE"],
+  "peerDependencies": {
+    "@notifee/react-native": ">=9.1.8",
+    "@react-native-async-storage/async-storage": ">=2",
+    "@react-native-firebase/app": ">=22",
+    "@react-native-firebase/messaging": ">=22",
+    "react-native": ">=0.76"
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}

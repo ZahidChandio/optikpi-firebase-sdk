@@ -1,0 +1,96 @@
+// Types for @optikpi/push-react-native. The SDK is plain JavaScript (src/), so no build step.
+
+import type { FirebaseMessagingTypes } from "@react-native-firebase/messaging";
+import type { Event } from "@notifee/react-native";
+
+export type AppLinks = Record<string, string>;
+
+export interface PushConfig {
+  /** Your endpoint that forwards impression and click reports to OptiKPI. Null sends none. */
+  trackUrl?: string | null;
+  /** App-link name (from a button's `app_link` action) to the path or URL to open. */
+  appLinks?: AppLinks;
+  /** Custom action name (from a button's `custom` action) to the path or URL to open. */
+  customActionRoutes?: AppLinks;
+  /** Extra headers on each report, such as your API key. */
+  trackingHeaders?: Record<string, string>;
+  /** Android small icon: a drawable or mipmap resource name. Default "ic_launcher". */
+  androidSmallIcon?: string;
+  /** Registers the SDK's background handlers. Default true. */
+  registerBackgroundHandlers?: boolean;
+}
+
+export interface StartOptions {
+  /** Opens a tap's target: an app path such as "/wallet" or a web URL. Web URLs open in the browser without it. */
+  onOpen?: ((target: string) => void | Promise<void>) | null;
+  /** Called with the new FCM token; send it to your backend for OptiKPI. */
+  onNewToken?: ((token: string) => void) | null;
+}
+
+export type PushData = Record<string, unknown>;
+
+export interface PushButton {
+  label: string;
+  action: { type: string; value?: string } | null;
+}
+
+export type PushStyleType = "plain" | "timer" | "progress" | "carousel" | "bannerOverlay";
+
+export interface PushStyle {
+  type: PushStyleType;
+  endsAt: number | null;
+  progressValue: number | null;
+  progressMax: number | null;
+  images: string[];
+  intervalMs: number | null;
+}
+
+export const VERSION: string;
+
+export const OptikpiPush: {
+  readonly VERSION: string;
+  /** Call at the top of index.js, before AppRegistry.registerComponent. */
+  configure(config?: PushConfig): void;
+  /** Call once navigation is ready. Resolves to a function that stops listening. */
+  start(options?: StartOptions): Promise<() => void>;
+  /** Asks for notification permission (iOS, Android 13+). Resolves true when allowed. */
+  requestPermission(): Promise<boolean>;
+  /** The player's FCM token, or null. */
+  getToken(): Promise<string | null>;
+  /** Deletes the player's FCM token. */
+  logout(): Promise<boolean>;
+  /** Draws a push from sample data, without Firebase or reports. Resolves false when not shown. */
+  showTest(data: PushData): Promise<boolean>;
+  /** For your own onMessage handler: draws a foreground push. */
+  handleMessage(message: FirebaseMessagingTypes.RemoteMessage): Promise<boolean>;
+  /** For your own background message handler: draws a data-only push. */
+  handleBackgroundMessage(message: FirebaseMessagingTypes.RemoteMessage): Promise<void>;
+  /** For your own notifee.onBackgroundEvent handler. */
+  handleBackgroundEvent(event: Event): Promise<void>;
+  /** Logs each step to the console. */
+  debug: boolean;
+};
+
+export namespace PushPayload {
+  function toStringMap(data: PushData | null | undefined): Record<string, string>;
+  function trackingId(data: Record<string, string>): string | null;
+  function withoutTrackingIds(data: Record<string, string>): Record<string, string>;
+  function title(data: Record<string, string>): string | null;
+  function body(data: Record<string, string>): string | null;
+  function isWebUrl(value: string | null | undefined): boolean;
+  function imageUrl(data: Record<string, string>): string | null;
+  function bannerUrl(data: Record<string, string>): string | null;
+  function firstCarouselImage(data: Record<string, string>): string | null;
+  function carouselImages(data: Record<string, string>): string[];
+  function read(data: Record<string, string>, key: string): string | null;
+  function pushStyle(data: Record<string, string>): PushStyle;
+  function progressText(value: number, max: number): string;
+  function timerText(label: string | null | undefined, endsAt: number): string | null;
+  function styledBody(text: string | null, style: PushStyle, data: Record<string, string>): string | null;
+  function tapTarget(data: Record<string, string>): string | null;
+  function shouldTrackTapClick(data: Record<string, string>): boolean;
+  function buttons(data: Record<string, string>): PushButton[];
+  function buttonTarget(button: PushButton, routes?: { appLinks?: AppLinks; customActionRoutes?: AppLinks }): string | null;
+}
+
+export default OptikpiPush;

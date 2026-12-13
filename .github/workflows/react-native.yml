@@ -1,0 +1,27 @@
+name: react-native
+
+on:
+  push:
+    branches: [master]
+    paths: ['react-native/**', 'contract/**', '.github/workflows/react-native.yml']
+  pull_request:
+    paths: ['react-native/**', 'contract/**', '.github/workflows/react-native.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: react-native
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # The SDK and its tests need no install: the tests import only the modules without native code.
+      - run: for f in src/*.js test/*.js; do node --check "$f"; done
+      # Includes contract/fixtures/payload-cases.json.
+      - run: npm test
