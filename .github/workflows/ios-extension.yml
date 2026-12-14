@@ -1,0 +1,30 @@
+name: ios-extension
+
+on:
+  push:
+    branches: [master]
+    paths: ['ios-notification-service/**', '.github/workflows/ios-extension.yml']
+  pull_request:
+    paths: ['ios-notification-service/**', '.github/workflows/ios-extension.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Only a PR's superseded runs; every master push keeps its result.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  # The extension is a single Swift file an app adds as a target. Type-checking it against the
+  # iOS SDK (iOS 15, as its README says) catches compile errors without an Xcode project.
+  typecheck:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: xcrun swiftc --version
+      - run: >-
+          xcrun --sdk iphoneos swiftc -typecheck
+          -target arm64-apple-ios15.0
+          ios-notification-service/NotificationService.swift

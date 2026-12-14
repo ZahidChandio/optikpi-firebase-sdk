@@ -6,6 +6,12 @@ on:
     paths: ['js/**', 'contract/**', '.github/workflows/js.yml']
   pull_request:
     paths: ['js/**', 'contract/**', '.github/workflows/js.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Only a PR's superseded runs; every master push keeps its result.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
