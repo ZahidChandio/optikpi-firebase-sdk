@@ -3,6 +3,10 @@
 Shows OptiKPI pushes in the browser through Firebase Cloud Messaging: background and foreground,
 with action buttons and banner image, and reports impression and click to OptiKPI.
 
+It acts only on OptiKPI's pushes (those with a tracking id or `optikpiKey`): the page forwards
+only those to the service worker, and the service worker draws and tracks only those. Your site's
+own pushes stay with Firebase and your own `onMessage` handler.
+
 ## Files
 
 | File | Runs in | |

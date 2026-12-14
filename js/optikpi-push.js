@@ -25,6 +25,22 @@ function defaultNavigate(url) {
   window.location.assign(url);
 }
 
+/** Keys that mark a push as OptiKPI's: its tracking id under any name, or `optikpiKey`. */
+const OPTIKPI_KEYS = [
+  "analyticsLabel",
+  "analytics_label",
+  "google.analytics.label",
+  "gcm.analytics_label",
+  "trackingId",
+  "notification_id",
+  "optikpiKey",
+];
+
+/** True for an FCM push's data that OptiKPI sent. */
+export function isOptikpiPush(data) {
+  return OPTIKPI_KEYS.some((key) => data?.[key] != null && String(data[key]).trim() !== "");
+}
+
 /**
  * Call on every page load (also for logged-out players and before initOptikpiPush). It shows
  * pushes that arrive while the page is open, and lets a tap on a push navigate an open tab.
@@ -41,6 +57,8 @@ export function listenForNotificationClicks(navigate) {
     // back to that worker to draw: only its notifications can have buttons, and its click handler
     // covers them. Done here, not with Firebase's onMessage, so it works before initOptikpiPush.
     if (event.data?.isFirebaseMessaging && event.data.messageType === "push-received") {
+      // Only OptiKPI's pushes: the site's own stay with its Firebase onMessage handler.
+      if (!isOptikpiPush(event.data.data)) return;
       const payload = { ...event.data, messageId: event.data.fcmMessageId };
       event.source?.postMessage({ type: "OPTIKPI_SHOW_PUSH", payload });
       return;

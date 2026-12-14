@@ -185,6 +185,25 @@
     return trackingId && String(trackingId).trim() ? String(trackingId).trim() : null;
   }
 
+  /** Keys that mark a push as OptiKPI's: its tracking id under any name, or `optikpiKey`. */
+  const OPTIKPI_KEYS = [
+    "analyticsLabel",
+    "analytics_label",
+    "google.analytics.label",
+    "gcm.analytics_label",
+    "trackingId",
+    "notification_id",
+    "optikpiKey",
+  ];
+
+  /**
+   * True for a push OptiKPI sent. The SDK draws and tracks only these; every other push (the
+   * site's own backend, another service) is left to Firebase and the site.
+   */
+  function isOptikpiPush(data) {
+    return OPTIKPI_KEYS.some((key) => data?.[key] != null && String(data[key]).trim() !== "");
+  }
+
   function isWebImageUrl(value) {
     if (typeof value !== "string") return false;
     try {
@@ -208,7 +227,13 @@
 
   // ---------- Push styles (contract/push-payload.md, "Push styles") ----------
 
-  const STYLES = { timer: "timer", progress: "progress", carousel: "carousel", banneroverlay: "bannerOverlay" };
+  const STYLES = {
+    timer: "timer",
+    progress: "progress",
+    progress_bar: "progress",
+    carousel: "carousel",
+    banneroverlay: "bannerOverlay",
+  };
   const MAX_CAROUSEL_IMAGES = 5;
   const DEFAULT_CAROUSEL_INTERVAL_MS = 3000;
 
@@ -218,14 +243,45 @@
     return Number(text);
   }
 
+  const ISO_TIME =
+    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|z|([+-])(\d{2}):?(\d{2}))$/;
+
   /**
-   * `timerEndsAt` in epoch ms; digits only, fewer than 12 digits means seconds, and at most 13
-   * (epoch ms until the year 2286), so a stray long number can't overflow a date.
+   * The timer's end in epoch ms: epoch ms or seconds (digits only, fewer than 12 means seconds,
+   * at most 13, so a stray long number can't overflow a date), or an ISO 8601 time with `Z` or an
+   * offset. Else null.
    */
   function readTimerEnd(value) {
     const text = value == null ? "" : String(value).trim();
-    if (!/^\d+$/.test(text) || text.length > 13) return null;
-    return text.length < 12 ? Number(text) * 1000 : Number(text);
+    if (/^\d+$/.test(text)) {
+      if (text.length > 13) return null;
+      return text.length < 12 ? Number(text) * 1000 : Number(text);
+    }
+    const match = ISO_TIME.exec(text);
+    if (!match) return null;
+    const part = (group) => Number(match[group]);
+    const [year, month, day, hour, minute] = [part(1), part(2), part(3), part(4), part(5)];
+    const second = match[6] == null ? 0 : part(6);
+    const millis = match[7] == null ? 0 : Number(`${match[7]}00`.slice(0, 3));
+    let offsetMinutes = 0;
+    if (match[9] != null) {
+      const [offsetHours, offsetMins] = [part(10), part(11)];
+      if (offsetHours > 18 || offsetMins > 59) return null;
+      offsetMinutes = (match[9] === "-" ? -1 : 1) * (offsetHours * 60 + offsetMins);
+    }
+    if (month < 1 || month > 12 || hour > 23 || minute > 59 || second > 59) return null;
+    const utc = new Date(Date.UTC(year, month - 1, day, hour, minute, second, millis));
+    // Date.UTC rolls an impossible day (February 30) into the next month.
+    if (utc.getUTCMonth() !== month - 1 || utc.getUTCDate() !== day) return null;
+    return utc.getTime() - offsetMinutes * 60000;
+  }
+
+  /** The first of `keys` with a value that isn't blank. */
+  function firstValue(data, ...keys) {
+    for (const key of keys) {
+      if (data?.[key] != null && String(data[key]).trim() !== "") return data[key];
+    }
+    return null;
   }
 
   function readCarousel(data) {
@@ -252,23 +308,29 @@
     const style = {
       type: "plain",
       endsAt: null,
+      dismissOnExpire: true,
       progressValue: null,
       progressMax: null,
       images: [],
       intervalMs: null,
     };
     const carousel = readCarousel(data);
-    const requested = STYLES[String(data?.style ?? "").trim().toLowerCase()];
-    const type = requested ?? (carousel.images.length >= 2 ? "carousel" : "plain");
+    const styleType = (value) => STYLES[String(value ?? "").trim().toLowerCase()];
+    const type =
+      styleType(data?.notification_type) ??
+      styleType(data?.style) ??
+      (carousel.images.length >= 2 ? "carousel" : "plain");
 
     if (type === "timer") {
-      const endsAt = readTimerEnd(data?.timerEndsAt);
-      if (endsAt != null) return { ...style, type, endsAt };
+      const endsAt = readTimerEnd(firstValue(data, "timer_end_at", "timerEndsAt"));
+      const dismiss = String(data?.dismiss_on_expire ?? "").trim().toLowerCase();
+      if (endsAt != null) {
+        return { ...style, type, endsAt, dismissOnExpire: dismiss !== "false" && dismiss !== "0" };
+      }
     } else if (type === "progress") {
-      const value = readNumber(data?.progressValue);
-      const max = data?.progressMax == null || String(data.progressMax).trim() === ""
-        ? 100
-        : readNumber(data.progressMax);
+      const value = readNumber(firstValue(data, "progress_current", "progressValue"));
+      const rawMax = firstValue(data, "progress_max", "progressMax");
+      const max = rawMax == null ? 100 : readNumber(rawMax);
       if (value != null && max != null && max > 0) {
         return { ...style, type, progressValue: Math.min(max, Math.max(0, value)), progressMax: max };
       }
@@ -588,6 +650,8 @@
   }
 
   function onBackgroundMessage(payload) {
+    // Not OptiKPI's: Firebase draws a `notification` block itself; data-only pushes are the site's.
+    if (!isOptikpiPush(payload.data)) return undefined;
     debugLog("background push", payload.messageId, getTrackingIdFromPayload(payload));
     if (payload.notification && isFullyDrawnByFirebase(payload)) {
       return sendTrackEvent(getTrackingIdFromPayload(payload), "impression");
@@ -685,7 +749,7 @@
     );
     root.addEventListener("message", (event) => {
       if (event.data?.type === "SKIP_WAITING") root.skipWaiting();
-      if (event.data?.type === "OPTIKPI_SHOW_PUSH" && event.data.payload) {
+      if (event.data?.type === "OPTIKPI_SHOW_PUSH" && isOptikpiPush(event.data.payload?.data)) {
         debugLog("foreground push", event.data.payload.messageId);
         event.waitUntil(showPush(event.data.payload));
       }
@@ -705,6 +769,8 @@
     getUrlFromPayload,
     shouldTrackPushClick,
     getTrackingIdFromPayload,
+    isOptikpiPush,
+    readTimerEnd,
     firstCarouselImage,
     readPushStyle,
     progressText,
