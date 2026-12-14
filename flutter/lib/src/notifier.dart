@@ -5,7 +5,7 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
@@ -55,6 +55,9 @@ final class PushNotifier {
 
   /// Every SDK notification carries this tag on Android, so its ids never clash with the app's.
   static const String tag = 'optikpi_push';
+
+  /// Android: the SDK's native part draws carousel and banner-overlay pushes (android-rich).
+  static const MethodChannel _rich = MethodChannel('optikpi_push/rich');
 
   /// A button's action id is this plus its index in `data.buttons`.
   static const String buttonActionPrefix = 'optikpi_button_';
@@ -151,7 +154,39 @@ final class PushNotifier {
         isUpdate: true,
       );
     }
+    final isRich =
+        style.type == PushStyleType.carousel || style.type == PushStyleType.bannerOverlay;
+    if (!isIos && isRich && await _isActive(id)) await _drawRich(id, title, body, style, bannerUrl);
     return true;
+  }
+
+  /// Posts the push again with its carousel or overlay as the expanded view (native, Android).
+  /// Until then, or when it can't, the push shows its first image as a plain banner.
+  Future<void> _drawRich(
+    int id,
+    String? title,
+    String? body,
+    PushStyle style,
+    String? bannerUrl,
+  ) async {
+    final isCarousel = style.type == PushStyleType.carousel;
+    try {
+      final isDrawn = await _rich.invokeMethod<bool>('decorate', {
+        'tag': tag,
+        'id': id,
+        'style': isCarousel ? 'carousel' : 'bannerOverlay',
+        'title': title,
+        'body': body,
+        'images': isCarousel ? style.images : [if (bannerUrl != null) bannerUrl],
+        'autoRotate': style.autoRotate ?? false,
+        'textPosition': style.textPosition,
+      });
+      pushLog(isDrawn == true ? 'rich push drawn' : 'rich push left as a banner');
+    } on MissingPluginException {
+      pushLog('rich push left as a banner: no native part (not Android)');
+    } catch (error) {
+      pushWarn('rich push not drawn: $error');
+    }
   }
 
   /// True while the text notification [id] is still up. Unknown counts as up.

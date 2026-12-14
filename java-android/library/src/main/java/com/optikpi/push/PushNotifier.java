@@ -13,8 +13,6 @@ import android.net.Uri;
 import android.os.Build;
 import android.service.notification.StatusBarNotification;
 import android.util.Log;
-import android.view.Gravity;
-import android.widget.RemoteViews;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -27,7 +25,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.util.ArrayList;
+import com.optikpi.push.rich.RichPush;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -48,10 +46,6 @@ final class PushNotifier {
   private static final int MAX_BANNER_SIDE = 1024;
   /** Both images together; well inside the ~20s Android gives a service to handle an FCM message. */
   static final int IMAGE_DEADLINE_MS = 12_000;
-  /** Each carousel image; the set is then kept within {@link #CAROUSEL_BUDGET_BYTES}. */
-  private static final int MAX_CAROUSEL_SIDE = 720;
-  /** All carousel images' pixels together, well under the ~1MB a notification can carry. */
-  static final long CAROUSEL_BUDGET_BYTES = 600L * 1024;
   /** setProgress resolution. */
   private static final int PROGRESS_SCALE = 1000;
   /** Big enough for a ~1MB banner; anything larger is skipped. */
@@ -128,39 +122,20 @@ final class PushNotifier {
     onPosted.run();
 
     boolean isCarousel = style.type.equals(PushPayload.Style.CAROUSEL);
-    String bannerUrl = isCarousel ? null : PushPayload.bannerUrl(data);
-    if (imageUrl == null && bannerUrl == null && !isCarousel) return true;
+    boolean isOverlay = style.type.equals(PushPayload.Style.BANNER_OVERLAY);
+    // A carousel's first image is its banner until RichPush draws the slides.
+    String bannerUrl = PushPayload.bannerUrl(data);
+    if (imageUrl == null && bannerUrl == null) return true;
     // All at once, under one deadline that fits FCM's time limit for handling a message.
     long deadline = System.currentTimeMillis() + IMAGE_DEADLINE_MS;
     Future<Bitmap> iconDownload = IMAGE_EXECUTOR.submit(() -> download(imageUrl, MAX_ICON_SIDE));
     Future<Bitmap> bannerDownload = IMAGE_EXECUTOR.submit(() -> download(bannerUrl, MAX_BANNER_SIDE));
-    List<Future<Bitmap>> slideDownloads = new ArrayList<>();
-    for (String url : style.images) {
-      slideDownloads.add(IMAGE_EXECUTOR.submit(() -> download(url, MAX_CAROUSEL_SIDE)));
-    }
     Bitmap icon = await(iconDownload, deadline);
     Bitmap banner = await(bannerDownload, deadline);
-    List<Bitmap> slides = new ArrayList<>();
-    for (Future<Bitmap> slide : slideDownloads) {
-      Bitmap bitmap = await(slide, deadline);
-      if (bitmap != null) slides.add(bitmap);
-    }
-    if (icon == null && banner == null && slides.isEmpty()) return true;
+    if (icon == null && banner == null) return true;
 
     if (icon != null) builder.setLargeIcon(icon);
-    if (isCarousel && slides.size() >= 2) {
-      // The images flip in the expanded notification; collapsed, it stays a plain push.
-      builder.setStyle(new NotificationCompat.DecoratedCustomViewStyle())
-          .setCustomBigContentView(carouselView(context, fitBudget(slides)));
-    } else if (isCarousel && slides.size() == 1) {
-      builder.setStyle(new NotificationCompat.BigPictureStyle().bigPicture(slides.get(0)).setSummaryText(body));
-    } else if (banner != null && style.type.equals(PushPayload.Style.BANNER_OVERLAY)) {
-      builder.setStyle(new NotificationCompat.DecoratedCustomViewStyle())
-          // A custom view travels to the system with its pixels: kept within the same budget.
-          .setCustomBigContentView(overlayView(
-              context, fitBudget(Collections.singletonList(banner)).get(0), title, body,
-              style.textPosition));
-    } else if (banner != null) {
+    if (banner != null) {
       builder.setStyle(new NotificationCompat.BigPictureStyle().bigPicture(banner).setSummaryText(body));
     }
     // A timer's removal counts from this post, so set it again from now; an offer that ended
@@ -173,6 +148,12 @@ final class PushNotifier {
     // A push the player already tapped or dismissed stays gone; otherwise the update replaces it
     // silently.
     if (isActive(context, id)) post(manager, id, builder.setOnlyAlertOnce(true));
+    // Carousel and banner overlay: the same notification again, with their expanded view.
+    if ((isCarousel || isOverlay) && isActive(context, id)) {
+      List<String> images = isCarousel ? style.images : Collections.singletonList(bannerUrl);
+      RichPush.decorate(context, TAG, id, style.type, title, body, images, style.autoRotate,
+          style.textPosition);
+    }
     return true;
   }
 
@@ -196,52 +177,6 @@ final class PushNotifier {
     }
   }
 
-  private static RemoteViews carouselView(Context context, List<Bitmap> slides) {
-    RemoteViews view = new RemoteViews(context.getPackageName(), R.layout.optikpi_push_carousel);
-    view.removeAllViews(R.id.optikpi_push_carousel_flipper);
-    for (Bitmap slide : slides) {
-      RemoteViews item = new RemoteViews(context.getPackageName(), R.layout.optikpi_push_carousel_item);
-      item.setImageViewBitmap(R.id.optikpi_push_carousel_image, slide);
-      view.addView(R.id.optikpi_push_carousel_flipper, item);
-    }
-    return view;
-  }
-
-  private static RemoteViews overlayView(
-      Context context, Bitmap banner, @Nullable String title, @Nullable String body,
-      @Nullable String textPosition) {
-    RemoteViews view = new RemoteViews(context.getPackageName(), R.layout.optikpi_push_banner_overlay);
-    int gravity = "top".equals(textPosition) ? Gravity.TOP
-        : "center".equals(textPosition) ? Gravity.CENTER_VERTICAL : Gravity.BOTTOM;
-    view.setInt(R.id.optikpi_push_overlay_text, "setGravity", gravity);
-    view.setImageViewBitmap(R.id.optikpi_push_overlay_image, banner);
-    view.setTextViewText(R.id.optikpi_push_overlay_title, title == null ? "" : title);
-    view.setTextViewText(R.id.optikpi_push_overlay_body, body == null ? "" : body);
-    return view;
-  }
-
-  /**
-   * Keeps the slides' pixels within {@link #CAROUSEL_BUDGET_BYTES} together: a notification's
-   * views travel to the system in one transaction, and too large a one isn't shown.
-   */
-  static List<Bitmap> fitBudget(List<Bitmap> slides) {
-    long perSlide = CAROUSEL_BUDGET_BYTES / Math.max(1, slides.size());
-    List<Bitmap> fitted = new ArrayList<>();
-    for (Bitmap slide : slides) {
-      long bytes = (long) slide.getWidth() * slide.getHeight() * 4;
-      if (bytes <= perSlide) {
-        fitted.add(slide);
-        continue;
-      }
-      double scale = Math.sqrt((double) perSlide / bytes);
-      int width = Math.max(1, (int) (slide.getWidth() * scale));
-      int height = Math.max(1, (int) (slide.getHeight() * scale));
-      fitted.add(Bitmap.createScaledBitmap(slide, width, height, true));
-    }
-    return fitted;
-  }
-
-  /** Notifications allowed for the app and not turned off for this channel. */
   private static boolean canShow(Context context, NotificationManagerCompat manager) {
     if (!manager.areNotificationsEnabled()) return false;
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true;

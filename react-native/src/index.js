@@ -2,7 +2,7 @@
 // click. See README.md. Call OptikpiPush.configure in index.js (also runs for background
 // messages) and OptikpiPush.start in your app once navigation is ready.
 
-import { AppState, Linking, Platform } from "react-native";
+import { AppState, Linking, NativeModules, Platform } from "react-native";
 import {
   deleteToken,
   getInitialNotification,
@@ -244,7 +244,38 @@ async function draw(data, title, body, imageUrl) {
     return false;
   }
   await notifee.displayNotification(notification);
+  await drawRich(notification, data, title, body);
   return true;
+}
+
+/**
+ * Posts a carousel or banner-overlay push again with its own expanded view (native, Android).
+ * Until then, or when it can't, the push shows its first image as a plain banner.
+ */
+async function drawRich(notification, data, title, body) {
+  const style = payload.pushStyle(data);
+  const isCarousel = style.type === "carousel";
+  if (Platform.OS !== "android" || (!isCarousel && style.type !== "bannerOverlay")) return;
+  const rich = NativeModules.OptikpiPushRich;
+  if (!rich) {
+    debug("rich push left as a banner: native module not linked (rebuild the app)");
+    return;
+  }
+  const banner = payload.bannerUrl(data);
+  try {
+    const isDrawn = await rich.decorate(
+      notification.id,
+      style.type,
+      title ?? null,
+      body ?? null,
+      isCarousel ? style.images : banner ? [banner] : [],
+      style.autoRotate === true,
+      style.textPosition ?? null
+    );
+    debug(isDrawn ? "rich push drawn" : "rich push left as a banner");
+  } catch (error) {
+    warn(`rich push not drawn: ${error?.message ?? error}`);
+  }
 }
 
 async function drawMessage(message) {

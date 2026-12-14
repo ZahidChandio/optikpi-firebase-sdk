@@ -41,8 +41,8 @@ is already in customers' apps. This repo copies its shape on purpose:
 
 - **Push style fields** are the ones OptiKPI's composer already sends (`notification_type`,
   `timer_end_at`, `dismiss_on_expire`, `progress_current`, `progress_max`, `progress_direction`,
-  `carousel`, `bannerTextOverlay`, `bannerTextPosition`), as the casino app reads them. `timer_format`,
-  stepping progress and manual carousels aren't drawn yet: see the contract's *Not drawn yet*.
+  `carousel`, `bannerTextOverlay`, `bannerTextPosition`), as the casino app reads them. `timer_format`
+  and stepping progress aren't drawn yet: see the contract's *Not drawn yet*.
 - **Only OptiKPI's pushes.** Every SDK acts only on pushes with a tracking id or `optikpiKey`,
   and takes over none of the app's handlers unless asked (see each README).
 - **Data-only pushes to Android, `notification` + `mutable-content` to iOS.** Only a push the SDK

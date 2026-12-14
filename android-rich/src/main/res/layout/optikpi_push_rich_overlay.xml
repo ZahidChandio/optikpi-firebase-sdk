@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Banner-overlay push, expanded (RichPush): title and message over the banner, at the top,
+     middle or bottom (bannerTextPosition), over a dark fade. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:layout_width="match_parent"
+  android:layout_height="144dp"
+  android:background="@drawable/optikpi_push_rich_rounded"
+  android:clipToOutline="true">
+
+  <ImageView
+    android:id="@+id/optikpi_push_rich_image"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:importantForAccessibility="no"
+    android:scaleType="centerCrop" />
+
+  <!-- Gravity set from bannerTextPosition. -->
+  <LinearLayout
+    android:id="@+id/optikpi_push_rich_overlay_box"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:gravity="bottom"
+    android:orientation="vertical">
+
+    <LinearLayout
+      android:id="@+id/optikpi_push_rich_overlay_text"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:gravity="center_vertical"
+      android:orientation="horizontal"
+      android:paddingStart="12dp"
+      android:paddingTop="10dp"
+      android:paddingEnd="12dp"
+      android:paddingBottom="10dp">
+
+      <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <TextView
+          android:id="@+id/optikpi_push_rich_title"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:ellipsize="end"
+          android:maxLines="2"
+          android:textColor="#FFFFFFFF"
+          android:textSize="15sp"
+          android:textStyle="bold" />
+
+        <TextView
+          android:id="@+id/optikpi_push_rich_body"
+          android:layout_width="match_parent"
+          android:layout_height="wrap_content"
+          android:layout_marginTop="2dp"
+          android:ellipsize="end"
+          android:maxLines="2"
+          android:textColor="#E6FFFFFF"
+          android:textSize="13sp" />
+      </LinearLayout>
+
+      <ImageView
+        android:id="@+id/optikpi_push_rich_icon"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:layout_marginStart="8dp"
+        android:background="@drawable/optikpi_push_rich_icon_rounded"
+        android:clipToOutline="true"
+        android:importantForAccessibility="no"
+        android:scaleType="centerCrop"
+        android:visibility="gone" />
+    </LinearLayout>
+  </LinearLayout>
+</FrameLayout>

@@ -99,8 +99,8 @@ How each platform draws them:
 |---|---|---|---|
 | `timer` | Live countdown in the header; removed at the end when `dismiss_on_expire`. | `⏱` and the end's local time under the body; notification `timestamp` set to the end. | The same `⏱` line. |
 | `progress` | Progress bar; `indeterminate` is a moving bar. | A text bar under the body, e.g. `▰▰▰▰▰▰▱▱▱▱ 60%` (none for `indeterminate`). | The same text bar. |
-| `carousel` | Java: the images flip in the expanded notification. Flutter and React Native: the first image as the banner. | The first image as the banner. | The first image as the attachment. |
-| `bannerOverlay` | Java: title and body drawn over the banner at `bannerTextPosition`. Flutter and React Native: banner with the text above it. | Banner with the text above it. | The banner as the attachment. |
+| `carousel` | The expanded notification shows one image at a time with previous/next arrows and dots; `transition: auto` also flips every 3 seconds (20 flips at most; an arrow tap stops it). Until it's drawn, or when it can't be, the first image as the banner. | The first image as the banner. | The first image as the attachment. |
+| `bannerOverlay` | Title and body drawn over the banner at `bannerTextPosition`. | Banner with the text above it. | The banner as the attachment. |
 
 The text bar is 10 cells: `round(value / max × 10)` filled (`▰`), the rest empty (`▱`), then the
 percentage, rounded.
@@ -110,7 +110,6 @@ where noted, so a later version can add them):
 - `timer_format`: Android shows the system countdown (`m:ss`, `h:mm:ss`) whatever the format.
 - `progress_direction` `increment` / `decrement`: the bar stays at `progress_current`; it doesn't
   step through `update_thresholds` over time.
-- `carousel.transition: manual`: Java flips the images on its own too; there are no arrows.
 
 ## Tracking
 

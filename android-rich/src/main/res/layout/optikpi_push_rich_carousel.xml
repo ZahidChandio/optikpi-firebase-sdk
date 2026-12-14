@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Carousel push, expanded (RichPush): the text, then one slide with arrows and dots. Arrows and
+     the automatic rotation post the notification again on another slide. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:layout_width="match_parent"
+  android:layout_height="wrap_content"
+  android:orientation="vertical">
+
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:gravity="center_vertical"
+    android:orientation="horizontal">
+
+    <LinearLayout
+      android:layout_width="0dp"
+      android:layout_height="wrap_content"
+      android:layout_weight="1"
+      android:orientation="vertical">
+
+      <TextView
+        android:id="@+id/optikpi_push_rich_title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:textAppearance="@android:style/TextAppearance.Material.Notification.Title" />
+
+      <TextView
+        android:id="@+id/optikpi_push_rich_body"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:ellipsize="end"
+        android:maxLines="2"
+        android:textAppearance="@android:style/TextAppearance.Material.Notification" />
+    </LinearLayout>
+
+    <ImageView
+      android:id="@+id/optikpi_push_rich_icon"
+      android:layout_width="40dp"
+      android:layout_height="40dp"
+      android:layout_marginStart="8dp"
+      android:background="@drawable/optikpi_push_rich_icon_rounded"
+      android:clipToOutline="true"
+      android:importantForAccessibility="no"
+      android:scaleType="centerCrop"
+      android:visibility="gone" />
+  </LinearLayout>
+
+  <FrameLayout
+    android:layout_width="match_parent"
+    android:layout_height="144dp"
+    android:layout_marginTop="8dp"
+    android:background="@drawable/optikpi_push_rich_rounded"
+    android:clipToOutline="true">
+
+    <ImageView
+      android:id="@+id/optikpi_push_rich_image"
+      android:layout_width="match_parent"
+      android:layout_height="match_parent"
+      android:importantForAccessibility="no"
+      android:scaleType="centerCrop" />
+
+    <ImageView
+      android:id="@+id/optikpi_push_rich_previous"
+      android:layout_width="36dp"
+      android:layout_height="36dp"
+      android:layout_gravity="start|center_vertical"
+      android:layout_marginStart="4dp"
+      android:background="@drawable/optikpi_push_rich_backdrop"
+      android:contentDescription="@string/optikpi_push_rich_previous"
+      android:padding="6dp"
+      android:src="@drawable/optikpi_push_rich_previous" />
+
+    <ImageView
+      android:id="@+id/optikpi_push_rich_next"
+      android:layout_width="36dp"
+      android:layout_height="36dp"
+      android:layout_gravity="end|center_vertical"
+      android:layout_marginEnd="4dp"
+      android:background="@drawable/optikpi_push_rich_backdrop"
+      android:contentDescription="@string/optikpi_push_rich_next"
+      android:padding="6dp"
+      android:src="@drawable/optikpi_push_rich_next" />
+
+    <!-- One dot per slide (2 to 5): RichPush hides the unused ones and fills the shown one. -->
+    <LinearLayout
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:layout_gravity="bottom|center_horizontal"
+      android:layout_marginBottom="6dp"
+      android:background="@drawable/optikpi_push_rich_dots_backdrop"
+      android:orientation="horizontal"
+      android:padding="4dp">
+        <ImageView android:id="@+id/optikpi_push_rich_dot_0" android:layout_width="6dp" android:layout_height="6dp" android:layout_marginStart="3dp" android:layout_marginEnd="3dp" android:importantForAccessibility="no" android:src="@drawable/optikpi_push_rich_dot" />
+        <ImageView android:id="@+id/optikpi_push_rich_dot_1" android:layout_width="6dp" android:layout_height="6dp" android:layout_marginStart="3dp" android:layout_marginEnd="3dp" android:importantForAccessibility="no" android:src="@drawable/optikpi_push_rich_dot" />
+        <ImageView android:id="@+id/optikpi_push_rich_dot_2" android:layout_width="6dp" android:layout_height="6dp" android:layout_marginStart="3dp" android:layout_marginEnd="3dp" android:importantForAccessibility="no" android:src="@drawable/optikpi_push_rich_dot" />
+        <ImageView android:id="@+id/optikpi_push_rich_dot_3" android:layout_width="6dp" android:layout_height="6dp" android:layout_marginStart="3dp" android:layout_marginEnd="3dp" android:importantForAccessibility="no" android:src="@drawable/optikpi_push_rich_dot" />
+        <ImageView android:id="@+id/optikpi_push_rich_dot_4" android:layout_width="6dp" android:layout_height="6dp" android:layout_marginStart="3dp" android:layout_marginEnd="3dp" android:importantForAccessibility="no" android:src="@drawable/optikpi_push_rich_dot" />
+    </LinearLayout>
+  </FrameLayout>
+</LinearLayout>

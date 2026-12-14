@@ -153,8 +153,10 @@ OptiKPI counts it once.
 So OptiKPI should send **data-only pushes to Android** (buttons, styles, impressions) and pushes
 **with a `notification` block and `mutable-content` to iOS**.
 
-On Android, a carousel and a banner-overlay push show the banner (the first carousel image); the
-Java SDK flips the images and draws the overlay. The timer counts down in the header and the push
+On Android a carousel shows one image at a time with arrows and dots (`transition: auto` also
+flips every 3 seconds), and a banner overlay draws the title and body over the banner. Both come
+from the SDK's Android part, shared with the Java SDK ([android-rich](../android-rich)); rebuild
+the app after adding or updating the SDK. The timer counts down in the header and the push
 is removed at the end, unless `dismiss_on_expire` is `false`; a timer push that arrives after its
 end isn't shown. Images over 5 MB are dropped as soon as the download passes that size.
 

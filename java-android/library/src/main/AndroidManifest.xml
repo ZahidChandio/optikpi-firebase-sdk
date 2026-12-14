@@ -17,5 +17,7 @@
       </intent-filter>
     </service>
     <receiver android:name="com.optikpi.push.DismissReceiver" android:exported="false" />
+    <!-- Carousel arrows and automatic flips (android-rich). -->
+    <receiver android:name="com.optikpi.push.rich.SlideReceiver" android:exported="false" />
   </application>
 </manifest>

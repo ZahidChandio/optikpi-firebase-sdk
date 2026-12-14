@@ -24,6 +24,7 @@ behaves the same everywhere.
 | [`java-android/`](java-android/) | The Java Android library (`com.optikpi.push`) and its guide. |
 | [`flutter/`](flutter/) | The Flutter package (`optikpi_push`) and its guide. |
 | [`react-native/`](react-native/) | The React Native package and its guide. |
+| [`android-rich/`](android-rich/) | Carousel and banner-overlay drawing on Android, compiled into the Java, Flutter and React Native SDKs. |
 | [`ios-notification-service/`](ios-notification-service/) | A Notification Service Extension for iOS apps: pictures, style text and impressions on pushes iOS draws. |
 | [`CONTEXT.md`](CONTEXT.md) | Why this repo exists, where push already runs, and the known limits. Read first. |
 

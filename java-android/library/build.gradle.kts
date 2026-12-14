@@ -12,6 +12,10 @@ android {
     consumerProguardFiles("consumer-rules.pro")
   }
 
+  // Carousel and banner overlay, shared with the Flutter and React Native SDKs (../../android-rich).
+  sourceSets["main"].java.srcDir("../../android-rich/src/main/java")
+  sourceSets["main"].res.srcDir("../../android-rich/src/main/res")
+
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_17
     targetCompatibility = JavaVersion.VERSION_17
