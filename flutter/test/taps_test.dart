@@ -25,12 +25,17 @@ void main() {
     },
   ]);
 
-  Future<String?> tap(Map<String, String> data, {int? button}) => handleTap(
-    data: data,
-    config: config,
-    tracker: PushTracker(config: config, platform: 'android', client: server.client),
-    buttonIndex: button,
-  );
+  /// The tap's target, once its reports are done.
+  Future<String?> tap(Map<String, String> data, {int? button}) async {
+    final result = handleTap(
+      data: data,
+      config: config,
+      tracker: PushTracker(config: config, platform: 'android', client: server.client),
+      buttonIndex: button,
+    );
+    await result.reports;
+    return result.target;
+  }
 
   setUp(() {
     useEmptyPreferences();
@@ -61,6 +66,18 @@ void main() {
   test('an unknown button index opens nothing', () async {
     expect(await tap({'analyticsLabel': 't1', 'buttons': buttons}, button: 7), isNull);
     expect(server.sent, ['impression_t1']);
+  });
+
+  test('the target is known before any report is sent', () async {
+    final result = handleTap(
+      data: {'analyticsLabel': 't1', 'url': '/games'},
+      config: config,
+      tracker: PushTracker(config: config, platform: 'android', client: server.client),
+    );
+    expect(result.target, '/games');
+    expect(server.sent, isEmpty);
+    await result.reports;
+    expect(server.sent, ['impression_t1', 'click_t1']);
   });
 
   test('buttonIndexOf', () {

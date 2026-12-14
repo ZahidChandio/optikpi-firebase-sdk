@@ -66,6 +66,14 @@ public final class PushPayload {
         read(data, "notification_id"));
   }
 
+  /**
+   * True for a push OptiKPI sent: it has a tracking id or OptiKPI's `optikpiKey`. The SDK leaves
+   * every other push (the app's own backend, another CRM) to the app.
+   */
+  public static boolean isOptikpiPush(@Nullable Map<String, String> data) {
+    return trackingId(data) != null || read(data, "optikpiKey") != null;
+  }
+
   @Nullable
   public static String title(@Nullable Map<String, String> data) {
     return read(data, "title");
@@ -125,64 +133,129 @@ public final class PushPayload {
     @NonNull public final List<String> images;
     /** {@link #CAROUSEL}: time per image, 1000…10000 ms; else 0. */
     public final int intervalMs;
+    /** {@link #TIMER}: remove the notification at the end (`dismiss_on_expire`, default true). */
+    public final boolean dismissOnExpire;
 
     private Style(String type, long endsAt, double progressValue, double progressMax,
-        List<String> images, int intervalMs) {
+        List<String> images, int intervalMs, boolean dismissOnExpire) {
       this.type = type;
       this.endsAt = endsAt;
       this.progressValue = progressValue;
       this.progressMax = progressMax;
       this.images = Collections.unmodifiableList(images);
       this.intervalMs = intervalMs;
+      this.dismissOnExpire = dismissOnExpire;
     }
 
-    static final Style PLAIN_STYLE = new Style(PLAIN, 0, 0, 0, new ArrayList<>(), 0);
+    static final Style PLAIN_STYLE = new Style(PLAIN, 0, 0, 0, new ArrayList<>(), 0, true);
   }
 
   /** The push's style; a style whose fields are missing or unusable is {@link Style#PLAIN}. */
   @NonNull
   public static Style style(@Nullable Map<String, String> data) {
     List<String> images = carouselImages(data);
-    String requested = read(data, "style");
-    String type;
-    if (requested == null) {
-      type = null;
-    } else {
-      switch (requested.toLowerCase(java.util.Locale.ROOT)) {
-        case "timer": type = Style.TIMER; break;
-        case "progress": type = Style.PROGRESS; break;
-        case "carousel": type = Style.CAROUSEL; break;
-        case "banneroverlay": type = Style.BANNER_OVERLAY; break;
-        default: type = null;
-      }
-    }
+    // OptiKPI's sender names timer and progress pushes in `notification_type`; `style` covers the
+    // rest (and older test pushes).
+    String type = styleType(read(data, "notification_type"));
+    if (type == null) type = styleType(read(data, "style"));
     if (type == null) type = images.size() >= 2 ? Style.CAROUSEL : Style.PLAIN;
 
     switch (type) {
       case Style.TIMER: {
-        String end = read(data, "timerEndsAt");
-        if (end == null || !end.matches("\\d+") || end.length() > 13) break;
-        long value = Long.parseLong(end);
-        return new Style(type, end.length() < 12 ? value * 1000 : value, 0, 0, new ArrayList<>(), 0);
+        Long endsAt = timerEnd(first(read(data, "timer_end_at"), read(data, "timerEndsAt")));
+        if (endsAt == null) break;
+        String dismiss = read(data, "dismiss_on_expire");
+        boolean dismissOnExpire = dismiss == null
+            || !(dismiss.equalsIgnoreCase("false") || dismiss.equals("0"));
+        return new Style(type, endsAt, 0, 0, new ArrayList<>(), 0, dismissOnExpire);
       }
       case Style.PROGRESS: {
-        Double value = number(read(data, "progressValue"));
-        String rawMax = read(data, "progressMax");
+        Double value = number(first(read(data, "progress_current"), read(data, "progressValue")));
+        String rawMax = first(read(data, "progress_max"), read(data, "progressMax"));
         Double max = rawMax == null ? Double.valueOf(100) : number(rawMax);
         if (value == null || max == null || max <= 0) break;
         double clamped = Math.min(max, Math.max(0, value));
-        return new Style(type, 0, clamped, max, new ArrayList<>(), 0);
+        return new Style(type, 0, clamped, max, new ArrayList<>(), 0, true);
       }
       case Style.CAROUSEL:
         if (images.size() < 2) break;
-        return new Style(type, 0, 0, 0, images, carouselInterval(data));
+        return new Style(type, 0, 0, 0, images, carouselInterval(data), true);
       case Style.BANNER_OVERLAY:
         if (bannerUrl(data) == null) break;
-        return new Style(type, 0, 0, 0, new ArrayList<>(), 0);
+        return new Style(type, 0, 0, 0, new ArrayList<>(), 0, true);
       default:
         break;
     }
     return Style.PLAIN_STYLE;
+  }
+
+  @Nullable
+  private static String styleType(@Nullable String requested) {
+    if (requested == null) return null;
+    switch (requested.toLowerCase(Locale.ROOT)) {
+      case "timer": return Style.TIMER;
+      case "progress":
+      case "progress_bar": return Style.PROGRESS;
+      case "carousel": return Style.CAROUSEL;
+      case "banneroverlay": return Style.BANNER_OVERLAY;
+      default: return null;
+    }
+  }
+
+  private static final Pattern ISO_TIME = Pattern.compile(
+      "(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2})(?::(\\d{2})(?:\\.(\\d{1,9}))?)?(Z|z|([+-])(\\d{2}):?(\\d{2}))");
+
+  /**
+   * The timer's end in epoch milliseconds: epoch milliseconds or seconds (digits only, at most 13;
+   * fewer than 12 means seconds), or an ISO 8601 time with `Z` or an offset. Else null.
+   */
+  @Nullable
+  static Long timerEnd(@Nullable String end) {
+    if (end == null) return null;
+    if (end.matches("\\d+")) {
+      if (end.length() > 13) return null;
+      long value = Long.parseLong(end);
+      return end.length() < 12 ? value * 1000 : value;
+    }
+    Matcher iso = ISO_TIME.matcher(end);
+    if (!iso.matches()) return null;
+    int year = Integer.parseInt(iso.group(1));
+    int month = Integer.parseInt(iso.group(2));
+    int day = Integer.parseInt(iso.group(3));
+    int hour = Integer.parseInt(iso.group(4));
+    int minute = Integer.parseInt(iso.group(5));
+    int second = iso.group(6) == null ? 0 : Integer.parseInt(iso.group(6));
+    String fraction = iso.group(7) == null ? "" : iso.group(7);
+    int millis = fraction.isEmpty() ? 0 : Integer.parseInt((fraction + "00").substring(0, 3));
+    int offsetMinutes = 0;
+    if (iso.group(9) != null) {
+      int offsetHours = Integer.parseInt(iso.group(10));
+      int offsetMins = Integer.parseInt(iso.group(11));
+      if (offsetHours > 18 || offsetMins > 59) return null;
+      offsetMinutes = (iso.group(9).equals("-") ? -1 : 1) * (offsetHours * 60 + offsetMins);
+    }
+    if (month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month)
+        || hour > 23 || minute > 59 || second > 59) {
+      return null;
+    }
+    long days = daysFromCivil(year, month, day);
+    long utcMillis = ((days * 24 + hour) * 60 + minute) * 60_000L + second * 1000L + millis;
+    return utcMillis - offsetMinutes * 60_000L;
+  }
+
+  private static int daysInMonth(int year, int month) {
+    if (month == 2) return (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)) ? 29 : 28;
+    return month == 4 || month == 6 || month == 9 || month == 11 ? 30 : 31;
+  }
+
+  /** Days since 1970-01-01 (Howard Hinnant's days_from_civil). */
+  private static long daysFromCivil(long year, long month, long day) {
+    year -= month <= 2 ? 1 : 0;
+    long era = Math.floorDiv(year, 400);
+    long yearOfEra = year - era * 400;
+    long dayOfYear = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1;
+    long dayOfEra = yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear;
+    return era * 146097 + dayOfEra - 719468;
   }
 
   /** {@code ▰▰▰▰▰▰▱▱▱▱ 60%}: 10 cells, then the percentage (for platforms with no progress bar). */
@@ -333,13 +406,18 @@ public final class PushPayload {
     try {
       URI uri = new URI(link);
       if ("app".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null) {
-        return appLinks.get(uri.getHost().toLowerCase());
+        return appLinks.get(uri.getHost().toLowerCase(Locale.ROOT));
       }
       String path = uri.getPath();
       return path == null || path.isEmpty() ? null : path;
     } catch (Exception e) {
       return null;
     }
+  }
+
+  /** A path inside the app: starts with `/`, but not `//` (another site). */
+  static boolean isAppPath(@NonNull String value) {
+    return value.startsWith("/") && !value.startsWith("//");
   }
 
   static boolean isWebUrl(@Nullable String value) {

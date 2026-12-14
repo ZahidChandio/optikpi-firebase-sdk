@@ -74,6 +74,15 @@
     { "data": {}, "expected": null }
   ],
 
+  "isOptikpiPush": [
+    { "data": { "analyticsLabel": "t1", "title": "Hi" }, "expected": true },
+    { "data": { "trackingId": "t3" }, "expected": true },
+    { "data": { "optikpiKey": "k1", "title": "Hi" }, "expected": true },
+    { "data": { "optikpiKey": "  ", "analyticsLabel": " " }, "expected": false },
+    { "data": { "title": "Order shipped", "body": "From the app's own backend" }, "expected": false },
+    { "data": {}, "expected": false }
+  ],
+
   "carouselImage": [
     { "data": { "carousel": "{\"transition\":\"slide\",\"images\":[\"\",\"ftp://a/b.png\",\"https://img/1.png\"]}" }, "expected": "https://img/1.png" },
     { "data": { "carousel": "{\"images\":[]}" }, "expected": null },
@@ -85,7 +94,7 @@
     {"name": "no style", "data": {}, "expected": {"type": "plain", "endsAt": null, "progressValue": null, "progressMax": null, "images": [], "intervalMs": null}},
     {"name": "timer in epoch milliseconds", "data": {"style": "timer", "timerEndsAt": "1767225600000"}, "expected": {"type": "timer", "endsAt": 1767225600000, "progressValue": null, "progressMax": null, "images": [], "intervalMs": null}},
     {"name": "timer in epoch seconds, style in another case", "data": {"style": " Timer ", "timerEndsAt": "1767225600"}, "expected": {"type": "timer", "endsAt": 1767225600000, "progressValue": null, "progressMax": null, "images": [], "intervalMs": null}},
-    {"name": "timer without a usable end", "data": {"style": "timer", "timerEndsAt": "2026-01-01T00:00:00Z"}, "expected": {"type": "plain", "endsAt": null, "progressValue": null, "progressMax": null, "images": [], "intervalMs": null}},
+    {"name": "timer end that isn't a time", "data": {"style": "timer", "timerEndsAt": "soon"}, "expected": {"type": "plain", "endsAt": null, "progressValue": null, "progressMax": null, "images": [], "intervalMs": null}},
     {"name": "timer end too long to be a date", "data": {"style": "timer", "timerEndsAt": "99999999999999999"}, "expected": {"type": "plain", "endsAt": null, "progressValue": null, "progressMax": null, "images": [], "intervalMs": null}},
     {"name": "timer already over still parses (the SDK then skips the push)", "data": {"style": "timer", "timerEndsAt": "0"}, "expected": {"type": "timer", "endsAt": 0, "progressValue": null, "progressMax": null, "images": [], "intervalMs": null}},
     {"name": "progress with the default max", "data": {"style": "progress", "progressValue": "60"}, "expected": {"type": "progress", "endsAt": null, "progressValue": 60, "progressMax": 100, "images": [], "intervalMs": null}},
@@ -106,7 +115,18 @@
     {"name": "banner overlay", "data": {"style": "bannerOverlay", "bannerImageUrl": "https://img/banner.png"}, "expected": {"type": "bannerOverlay", "endsAt": null, "progressValue": null, "progressMax": null, "images": [], "intervalMs": null}},
     {"name": "banner overlay from the first carousel image", "data": {"style": "banneroverlay", "carousel": "{\"transition\":\"slide\",\"images\":[\"https://img/1.png\"]}"}, "expected": {"type": "bannerOverlay", "endsAt": null, "progressValue": null, "progressMax": null, "images": [], "intervalMs": null}},
     {"name": "banner overlay without a banner", "data": {"style": "bannerOverlay"}, "expected": {"type": "plain", "endsAt": null, "progressValue": null, "progressMax": null, "images": [], "intervalMs": null}},
-    {"name": "unknown style", "data": {"style": "confetti", "carousel": "{\"transition\":\"slide\",\"images\":[\"https://img/1.png\",\"https://img/2.png\"]}"}, "expected": {"type": "carousel", "endsAt": null, "progressValue": null, "progressMax": null, "images": ["https://img/1.png", "https://img/2.png"], "intervalMs": 3000}}
+    {"name": "unknown style", "data": {"style": "confetti", "carousel": "{\"transition\":\"slide\",\"images\":[\"https://img/1.png\",\"https://img/2.png\"]}"}, "expected": {"type": "carousel", "endsAt": null, "progressValue": null, "progressMax": null, "images": ["https://img/1.png", "https://img/2.png"], "intervalMs": 3000}},
+    {"name": "OptiKPI timer in epoch milliseconds", "data": {"notification_type": "timer", "timer_end_at": "1767225600000"}, "expected": {"type": "timer", "endsAt": 1767225600000, "progressValue": null, "progressMax": null, "images": [], "intervalMs": null, "dismissOnExpire": true}},
+    {"name": "OptiKPI timer as ISO 8601 UTC", "data": {"notification_type": " TIMER ", "timer_end_at": "2026-01-01T00:00:00Z"}, "expected": {"type": "timer", "endsAt": 1767225600000, "progressValue": null, "progressMax": null, "images": [], "intervalMs": null}},
+    {"name": "OptiKPI timer as ISO 8601 with an offset and milliseconds", "data": {"notification_type": "timer", "timer_end_at": "2026-01-01T05:00:00.250+05:00"}, "expected": {"type": "timer", "endsAt": 1767225600250, "progressValue": null, "progressMax": null, "images": [], "intervalMs": null}},
+    {"name": "ISO time without an offset is ambiguous", "data": {"notification_type": "timer", "timer_end_at": "2026-01-01T00:00:00"}, "expected": {"type": "plain", "endsAt": null, "progressValue": null, "progressMax": null, "images": [], "intervalMs": null}},
+    {"name": "ISO date that doesn't exist", "data": {"notification_type": "timer", "timer_end_at": "2026-02-30T00:00:00Z"}, "expected": {"type": "plain", "endsAt": null, "progressValue": null, "progressMax": null, "images": [], "intervalMs": null}},
+    {"name": "timer kept after its end", "data": {"notification_type": "timer", "timer_end_at": "1767225600000", "dismiss_on_expire": "false"}, "expected": {"type": "timer", "endsAt": 1767225600000, "progressValue": null, "progressMax": null, "images": [], "intervalMs": null, "dismissOnExpire": false}},
+    {"name": "timer_end_at wins over timerEndsAt", "data": {"notification_type": "timer", "timer_end_at": "1767225600", "timerEndsAt": "1"}, "expected": {"type": "timer", "endsAt": 1767225600000, "progressValue": null, "progressMax": null, "images": [], "intervalMs": null}},
+    {"name": "OptiKPI progress bar", "data": {"notification_type": "progress_bar", "progress_current": "30", "progress_max": "60"}, "expected": {"type": "progress", "endsAt": null, "progressValue": 30, "progressMax": 60, "images": [], "intervalMs": null}},
+    {"name": "OptiKPI progress bar without a max", "data": {"notification_type": "Progress_Bar", "progress_current": "40"}, "expected": {"type": "progress", "endsAt": null, "progressValue": 40, "progressMax": 100, "images": [], "intervalMs": null}},
+    {"name": "notification_type wins over style", "data": {"notification_type": "progress_bar", "progress_current": "5", "style": "timer", "timerEndsAt": "1767225600000"}, "expected": {"type": "progress", "endsAt": null, "progressValue": 5, "progressMax": 100, "images": [], "intervalMs": null}},
+    {"name": "other notification_type: style decides", "data": {"notification_type": "standard", "style": "bannerOverlay", "bannerImageUrl": "https://cdn.example.com/b.png"}, "expected": {"type": "bannerOverlay", "endsAt": null, "progressValue": null, "progressMax": null, "images": [], "intervalMs": null}}
   ],
 
   "progressText": [

@@ -1,13 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import 'config.dart';
 import 'log.dart';
@@ -44,14 +45,9 @@ final class PushContent {
 
 /// Draws a push with flutter_local_notifications on channel [channelId].
 final class PushNotifier {
-  PushNotifier(
-    this._plugin, {
-    SharedPreferencesAsync? prefs,
-    http.Client? client,
-    DateTime Function()? now,
-  }) : _prefs = prefs ?? SharedPreferencesAsync(),
-       _client = client ?? http.Client(),
-       _now = now ?? DateTime.now;
+  PushNotifier(this._plugin, {http.Client? client, DateTime Function()? now})
+    : _client = client ?? http.Client(),
+      _now = now ?? DateTime.now;
 
   static const String channelId = 'optikpi_push';
   static const String channelName = 'Notifications';
@@ -76,10 +72,9 @@ final class PushNotifier {
   /// Android's progress bar resolution.
   static const int progressScale = 1000;
 
-  static const String _lastIdKey = 'optikpi_push.last_id';
+  static final Random _random = Random.secure();
 
   final FlutterLocalNotificationsPlugin _plugin;
-  final SharedPreferencesAsync _prefs;
   final http.Client _client;
   final DateTime Function() _now;
 
@@ -105,7 +100,7 @@ final class PushNotifier {
       pushLog('notifications are off for this app or its channel; push not shown');
       return false;
     }
-    final id = await _nextId();
+    final id = nextId();
     final bannerUrl = PushPayload.bannerUrl(data);
     final isIos = platform == TargetPlatform.iOS;
     final text = PushContent(id: id, data: data, title: title, body: body, style: style);
@@ -133,6 +128,10 @@ final class PushNotifier {
       );
       await onPosted?.call();
     } else if (icon != null || banner != null) {
+      // A timer that ended while the images loaded isn't posted again.
+      if (style.type == PushStyleType.timer && style.endsAt! <= _now().millisecondsSinceEpoch) {
+        return true;
+      }
       await _show(
         PushContent(
           id: id,
@@ -185,7 +184,7 @@ final class PushNotifier {
         ? PushPayload.styledBody(content.body, content.style, content.data)
         : content.body,
     notificationDetails: details(content, config, now: _now(), isUpdate: isUpdate),
-    payload: jsonEncode(content.data),
+    payload: encodePayload(content.data),
   );
 
   /// How [content] is drawn. Android: style, buttons, picture and banner. iOS: the banner as
@@ -229,7 +228,10 @@ final class PushNotifier {
         when: isTimer ? style.endsAt : null,
         usesChronometer: isTimer,
         chronometerCountDown: isTimer,
-        timeoutAfter: isTimer ? style.endsAt! - now.millisecondsSinceEpoch : null,
+        // Counted from this post, so an update after the images load is set again from now.
+        timeoutAfter: isTimer && style.dismissOnExpire
+            ? style.endsAt! - now.millisecondsSinceEpoch
+            : null,
         showProgress: isProgress,
         maxProgress: isProgress ? progressScale : 0,
         progress: isProgress
@@ -258,21 +260,46 @@ final class PushNotifier {
     );
   }
 
-  Future<int> _nextId() async {
-    final last = await _prefs.getInt(_lastIdKey) ?? 0;
-    final id = last % 0x7fffffff + 1;
-    await _prefs.setInt(_lastIdKey, id);
-    return id;
+  /// A random id: two pushes handled at once (or by the app and a background isolate) never
+  /// share one. Collisions only matter among the SDK's own notifications, which carry [tag].
+  static int nextId() => _random.nextInt(0x7fffffff) + 1;
+
+  /// The key under which a notification's payload holds the push's data, so a tap on one of the
+  /// app's own notifications is never taken for an OptiKPI push.
+  static const String payloadKey = 'optikpiPush';
+
+  static String encodePayload(Map<String, String> data) => jsonEncode({payloadKey: data});
+
+  /// The push data in a notification payload the SDK wrote, or null.
+  static Map<String, String>? decodePayload(String? payload) {
+    if (payload == null) return null;
+    try {
+      final decoded = jsonDecode(payload);
+      final data = decoded is Map ? decoded[payloadKey] : null;
+      if (data is! Map) return null;
+      return data.map((key, value) => MapEntry('$key', '$value'));
+    } on Object {
+      return null;
+    }
   }
 
-  /// The image as PNG, its longer side at most [maxSide]; null when it doesn't load.
+  /// The image as PNG, its longer side at most [maxSide]; null when it doesn't load. A response
+  /// over [maxImageBytes] is dropped as soon as it's known to be, not after it has downloaded.
   Future<Uint8List?> _download(String? url, int maxSide) async {
     if (url == null) return null;
     try {
-      final response = await _client.get(Uri.parse(url)).timeout(imageDeadline);
-      final bytes = response.bodyBytes;
-      if (response.statusCode != 200 || bytes.isEmpty || bytes.length > maxImageBytes) {
-        pushLog('image not used ($url): HTTP ${response.statusCode}, ${bytes.length} bytes');
+      final response = await _client
+          .send(http.Request('GET', Uri.parse(url)))
+          .timeout(imageDeadline);
+      final declared = response.contentLength;
+      if (response.statusCode != 200 || (declared != null && declared > maxImageBytes)) {
+        pushLog('image not used ($url): HTTP ${response.statusCode}, $declared bytes');
+        unawaited(response.stream.listen(null).cancel());
+        return null;
+      }
+      final bytes = await readCapped(response.stream, maxImageBytes).timeout(imageDeadline);
+      if (bytes == null || bytes.isEmpty) {
+        pushLog('image not used ($url): empty or over $maxImageBytes bytes');
         return null;
       }
       return await fitImage(bytes, maxSide);
@@ -280,6 +307,16 @@ final class PushNotifier {
       pushLog('image not loaded ($url): $error');
       return null;
     }
+  }
+
+  /// The whole stream, or null as soon as it passes [maxBytes] (the rest isn't downloaded).
+  static Future<Uint8List?> readCapped(Stream<List<int>> stream, int maxBytes) async {
+    final builder = BytesBuilder(copy: false);
+    await for (final chunk in stream) {
+      builder.add(chunk);
+      if (builder.length > maxBytes) return null;
+    }
+    return builder.takeBytes();
   }
 
   /// [bytes] decoded and scaled so the longer side is at most [maxSide], as PNG. A notification

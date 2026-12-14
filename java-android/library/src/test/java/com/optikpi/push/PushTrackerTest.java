@@ -16,6 +16,15 @@ public class PushTrackerTest {
   }
 
   @Test
+  public void aKeptReportHoldsOnlyItsIdStatusAndAttempts() throws Exception {
+    org.json.JSONObject entry = new org.json.JSONObject(PushTracker.pendingEntry("t1", "click", 2));
+    assertTrue(entry.length() == 3);
+    assertTrue(entry.getString("trackingId").equals("t1"));
+    assertTrue(entry.getString("status").equals("click"));
+    assertTrue(entry.getInt("attempts") == 2);
+  }
+
+  @Test
   public void entriesFromOlderBuildsAreForgotten() {
     assertTrue(PushTracker.isExpired(Boolean.TRUE, NOW));
     assertTrue(PushTracker.isExpired(null, NOW));

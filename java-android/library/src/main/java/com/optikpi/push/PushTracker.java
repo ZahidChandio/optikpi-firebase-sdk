@@ -90,7 +90,11 @@ final class PushTracker {
     return !(sentAt instanceof Long) || now - (Long) sentAt > SENT_KEEP_MS;
   }
 
-  /** True when the report is sent (now or earlier). */
+  /**
+   * True when the report is sent (now or earlier). It's kept before the send and removed once
+   * sent, so Android ending the process mid-send doesn't lose it. A kept report holds only the
+   * tracking id, status and attempts, never the push's text or links.
+   */
   private static boolean deliver(Context context, OptikpiPush.Config config, Map<String, String> data,
       String trackingId, String status, int attempt) {
     SharedPreferences sent = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -100,27 +104,34 @@ final class PushTracker {
       pending.edit().remove(key).apply();
       return true;
     }
+    boolean isKept = pending.contains(key) || pending.getAll().size() < MAX_PENDING;
+    if (isKept) {
+      try {
+        pending.edit().putString(key, pendingEntry(trackingId, status, attempt)).commit();
+      } catch (Exception e) {
+        Log.w(OptikpiPush.TAG, "Unable to keep a report: " + e.getMessage());
+      }
+    }
     if (send(config, data, trackingId, status)) {
       sent.edit().putLong(key, System.currentTimeMillis()).apply();
       pending.edit().remove(key).apply();
       OptikpiPush.debug(status + " sent for " + trackingId);
       return true;
     }
-    if (attempt >= MAX_ATTEMPTS || (!pending.contains(key) && pending.getAll().size() >= MAX_PENDING)) {
+    if (!isKept || attempt >= MAX_ATTEMPTS) {
       pending.edit().remove(key).apply();
       Log.w(OptikpiPush.TAG, status + " for " + trackingId + " dropped after " + attempt + " tries");
-      return false;
-    }
-    try {
-      JSONObject entry = new JSONObject()
-          .put("status", status)
-          .put("attempt", attempt)
-          .put("data", new JSONObject(data));
-      pending.edit().putString(key, entry.toString()).apply();
-    } catch (Exception e) {
-      Log.w(OptikpiPush.TAG, "Unable to keep a failed report: " + e.getMessage());
     }
     return false;
+  }
+
+  /** What's kept of a report: `{"trackingId", "status", "attempts"}`. */
+  static String pendingEntry(String trackingId, String status, int attempts) throws org.json.JSONException {
+    return new JSONObject()
+        .put("trackingId", trackingId)
+        .put("status", status)
+        .put("attempts", attempts)
+        .toString();
   }
 
   private static void sendPending(Context context, OptikpiPush.Config config, @Nullable String skipKey) {
@@ -129,19 +140,29 @@ final class PushTracker {
       if (stored.getKey().equals(skipKey)) continue;
       try {
         JSONObject entry = new JSONObject(String.valueOf(stored.getValue()));
-        Map<String, String> data = new HashMap<>();
-        JSONObject json = entry.getJSONObject("data");
-        for (Iterator<String> keys = json.keys(); keys.hasNext(); ) {
-          String key = keys.next();
-          data.put(key, json.optString(key));
+        String trackingId = entry.optString("trackingId", "").trim();
+        int attempts = entry.optInt("attempts", entry.optInt("attempt", 1));
+        // Kept by an older build, with the whole push: only its tracking id is used.
+        JSONObject oldData = entry.optJSONObject("data");
+        if (trackingId.isEmpty() && oldData != null) {
+          Map<String, String> data = new HashMap<>();
+          for (Iterator<String> keys = oldData.keys(); keys.hasNext(); ) {
+            String key = keys.next();
+            data.put(key, oldData.optString(key));
+          }
+          String id = PushPayload.trackingId(data);
+          trackingId = id == null ? "" : id;
         }
-        String trackingId = PushPayload.trackingId(data);
-        if (trackingId == null) {
+        if (trackingId.isEmpty()) {
           pending.edit().remove(stored.getKey()).apply();
           continue;
         }
+        if (oldData != null) pending.edit().remove(stored.getKey()).apply();
+        // A resend no longer has the push: trackingHeaders gets just its tracking id.
+        Map<String, String> data = new HashMap<>();
+        data.put("trackingId", trackingId);
         // The endpoint is down again: the rest wait for the next report or init.
-        if (!deliver(context, config, data, trackingId, entry.getString("status"), entry.optInt("attempt", 1) + 1)) {
+        if (!deliver(context, config, data, trackingId, entry.getString("status"), attempts + 1)) {
           return;
         }
       } catch (Exception e) {

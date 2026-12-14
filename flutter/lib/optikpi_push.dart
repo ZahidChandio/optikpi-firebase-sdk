@@ -2,7 +2,6 @@
 library;
 
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
@@ -25,12 +24,13 @@ export 'src/payload.dart' show PushButton, PushPayload, PushStyle, PushStyleType
 export 'src/taps.dart' show PushOpenHandler;
 export 'src/version.dart' show optikpiPushVersion;
 
-/// Register with `FirebaseMessaging.onBackgroundMessage` when your app has its own background
-/// handler; otherwise [OptikpiPush.init] registers it. Draws data-only pushes that arrive while
-/// the app is in the background.
+/// A background message handler that draws OptiKPI's data-only pushes and ignores every other
+/// message. [OptikpiPush.init] registers it only when asked to (`registerBackgroundHandler:
+/// true`); an app with its own handler calls [OptikpiPush.handleBackgroundMessage] from it.
 @pragma('vm:entry-point')
-Future<void> optikpiPushBackgroundHandler(RemoteMessage message) =>
-    OptikpiPush.handleBackgroundMessage(message);
+Future<void> optikpiPushBackgroundHandler(RemoteMessage message) async {
+  await OptikpiPush.handleBackgroundMessage(message);
+}
 
 /// A dismiss button tapped while the app is closed: it only closes the push.
 @pragma('vm:entry-point')
@@ -38,6 +38,7 @@ void optikpiPushBackgroundResponse(NotificationResponse response) {}
 
 abstract final class OptikpiPush {
   static const String _configKey = 'optikpi_push.config';
+  static const String _ownsPluginKey = 'optikpi_push.owns_local_notifications';
 
   /// Tracking-id keys, left out of a test push so nothing is reported for it.
   static const List<String> _trackingKeys = [
@@ -53,6 +54,10 @@ abstract final class OptikpiPush {
   static PushOpenHandler? _onOpen;
   static PushTracker? _tracker;
   static FlutterLocalNotificationsPlugin? _plugin;
+  static bool _ownsPlugin = true;
+  static ValueChanged<NotificationResponse>? _onOtherResponse;
+  // The tap that launched the app is handled once, even if init runs again (hot restart aside).
+  static bool _isLaunchHandled = false;
   static final List<StreamSubscription<Object?>> _subscriptions = [];
 
   /// Logs what the SDK does (pushes, taps, reports) with the `[OptikpiPush]` prefix. Off by
@@ -70,8 +75,19 @@ abstract final class OptikpiPush {
   /// [onOpen] after the first frame, so your router is ready. [appLinks] maps `app://<name>`
   /// button links to paths; [customActionRoutes] maps custom button action types to paths.
   /// [trackingHeaders] are added to each report. [onNewToken] gets each new FCM token: send it to
-  /// your server while a player is logged in. Set [registerBackgroundHandler] to false when your
-  /// app registers its own background handler, and call [handleBackgroundMessage] from it.
+  /// your server while a player is logged in.
+  ///
+  /// The SDK only ever acts on OptiKPI's pushes (those with a tracking id or `optikpiKey`); other
+  /// messages and notifications are left to the app. It takes over nothing of the app's unless
+  /// asked:
+  /// - [registerBackgroundHandler]: true registers [optikpiPushBackgroundHandler] with
+  ///   `FirebaseMessaging.onBackgroundMessage`. Firebase keeps one background handler per app,
+  ///   so an app with its own leaves this false and calls [handleBackgroundMessage] from it.
+  /// - [initializeLocalNotifications]: true (the default) lets the SDK initialize
+  ///   flutter_local_notifications, which keeps one tap callback per app. Taps on the app's own
+  ///   notifications then go to [onOtherNotificationResponse]. An app that initializes the plugin
+  ///   itself passes false and calls [handleNotificationResponse] from its own callback, and with
+  ///   the plugin's launch details.
   static Future<void> init({
     String? trackUrl,
     PushOpenHandler? onOpen,
@@ -80,7 +96,9 @@ abstract final class OptikpiPush {
     Map<String, String> trackingHeaders = const {},
     String androidIcon = PushConfig.defaultAndroidIcon,
     ValueChanged<String>? onNewToken,
-    bool registerBackgroundHandler = true,
+    bool registerBackgroundHandler = false,
+    bool initializeLocalNotifications = true,
+    ValueChanged<NotificationResponse>? onOtherNotificationResponse,
   }) async {
     _config = PushConfig(
       trackUrl: trackUrl,
@@ -90,8 +108,12 @@ abstract final class OptikpiPush {
       androidIcon: androidIcon,
     );
     _onOpen = onOpen;
-    // A background isolate never sees this call: it reads the stored copy.
-    await SharedPreferencesAsync().setString(_configKey, _config.toJson());
+    _ownsPlugin = initializeLocalNotifications;
+    _onOtherResponse = onOtherNotificationResponse;
+    // A background isolate never sees this call: it reads the stored copies.
+    final prefs = SharedPreferencesAsync();
+    await prefs.setString(_configKey, _config.toJson());
+    await prefs.setBool(_ownsPluginKey, initializeLocalNotifications);
     _tracker = _newTracker(_config);
     final plugin = await _initPlugin(isForeground: true);
     pushLog('init $optikpiPushVersion, trackUrl $trackUrl');
@@ -118,14 +140,20 @@ abstract final class OptikpiPush {
         }),
       );
 
-    // A tap that launched the app: on a push the SDK drew, or on one the OS drew.
-    final launch = await plugin.getNotificationAppLaunchDetails();
-    final response = launch?.notificationResponse;
-    if (launch?.didNotificationLaunchApp == true && response != null) {
-      unawaited(_onResponse(response, isLaunch: true));
+    // A tap that launched the app: on a push the SDK drew (when the app owns the plugin, it
+    // passes that one on itself), or on one the OS drew.
+    if (!_isLaunchHandled) {
+      _isLaunchHandled = true;
+      if (_ownsPlugin) {
+        final launch = await plugin.getNotificationAppLaunchDetails();
+        final response = launch?.notificationResponse;
+        if (launch?.didNotificationLaunchApp == true && response != null) {
+          _onResponse(response, isLaunch: true);
+        }
+      }
+      final initial = await messaging.getInitialMessage();
+      if (initial != null) _onSystemTap(initial, isLaunch: true);
     }
-    final initial = await messaging.getInitialMessage();
-    if (initial != null) unawaited(_onSystemTap(initial, isLaunch: true));
 
     // Reports that failed earlier (no network, server down) are sent again.
     unawaited(_tracker!.flush());
@@ -191,21 +219,41 @@ abstract final class OptikpiPush {
     return isShown;
   }
 
-  /// Draws a push that arrived while the app is in the foreground, and reports its impression.
-  /// [init] listens for these; call it yourself only for messages you receive another way.
-  static Future<void> handleMessage(RemoteMessage message) async {
+  /// Whether an FCM message's data is an OptiKPI push (it has a tracking id or `optikpiKey`).
+  static bool isOptikpiPush(Map<String, dynamic> data) =>
+      PushPayload.isOptikpiPush(PushPayload.fromMessageData(data));
+
+  /// Draws an OptiKPI push that arrived while the app is in the foreground, and reports its
+  /// impression. False for any other message, which is left to the app. [init] listens for
+  /// these; call it yourself only for messages you receive another way.
+  static Future<bool> handleMessage(RemoteMessage message) async {
+    if (!isOptikpiPush(message.data)) return false;
     final plugin = await _initPlugin(isForeground: true);
     await _draw(message, plugin, _config, _tracker ?? _newTracker(_config));
+    return true;
   }
 
-  /// Draws a data-only push that arrived in the background, and reports its impression. A push
-  /// with a `notification` block is drawn by the OS; its impression is reported when tapped.
-  static Future<void> handleBackgroundMessage(RemoteMessage message) async {
-    if (message.notification != null) return;
-    final config = PushConfig.fromJson(await SharedPreferencesAsync().getString(_configKey));
+  /// Draws an OptiKPI data-only push that arrived in the background, and reports its impression.
+  /// False for any other message, which is left to the app. A push with a `notification` block
+  /// is drawn by the OS; its impression is reported when tapped.
+  static Future<bool> handleBackgroundMessage(RemoteMessage message) async {
+    if (!isOptikpiPush(message.data)) return false;
+    if (message.notification != null) return true;
+    final prefs = SharedPreferencesAsync();
+    final config = PushConfig.fromJson(await prefs.getString(_configKey));
+    _ownsPlugin = await prefs.getBool(_ownsPluginKey) ?? true;
     final plugin = await _initPlugin(isForeground: false);
     await _draw(message, plugin, config, _newTracker(config));
+    return true;
   }
+
+  /// For an app that initializes flutter_local_notifications itself
+  /// (`initializeLocalNotifications: false`): pass every response from its
+  /// `onDidReceiveNotificationResponse`, and the one in `getNotificationAppLaunchDetails` with
+  /// [isLaunch] true. Handles a tap on a push the SDK drew and returns true; false for the app's
+  /// own notifications.
+  static bool handleNotificationResponse(NotificationResponse response, {bool isLaunch = false}) =>
+      _onResponse(response, isLaunch: isLaunch);
 
   static Future<void> _draw(
     RemoteMessage message,
@@ -247,6 +295,12 @@ abstract final class OptikpiPush {
     final config = isForeground
         ? _config
         : PushConfig.fromJson(await SharedPreferencesAsync().getString(_configKey));
+    // An app that owns the plugin has initialized it in its own isolate; a background isolate
+    // still needs it initialized to draw, without the tap callbacks, which stay the app's.
+    if (!_ownsPlugin && isForeground) {
+      _plugin = plugin;
+      return plugin;
+    }
     await plugin.initialize(
       settings: InitializationSettings(
         android: AndroidInitializationSettings(config.androidIcon),
@@ -257,8 +311,10 @@ abstract final class OptikpiPush {
           requestSoundPermission: false,
         ),
       ),
-      onDidReceiveNotificationResponse: _onResponse,
-      onDidReceiveBackgroundNotificationResponse: optikpiPushBackgroundResponse,
+      onDidReceiveNotificationResponse: _ownsPlugin ? (response) => _onResponse(response) : null,
+      onDidReceiveBackgroundNotificationResponse: _ownsPlugin
+          ? optikpiPushBackgroundResponse
+          : null,
     );
     await plugin
         .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
@@ -275,33 +331,40 @@ abstract final class OptikpiPush {
     return plugin;
   }
 
-  /// A tap on a push the SDK drew.
-  static Future<void> _onResponse(NotificationResponse response, {bool isLaunch = false}) async {
-    final payload = response.payload;
-    if (payload == null) return;
-    Map<String, String> data;
-    try {
-      data = (jsonDecode(payload) as Map).map((key, value) => MapEntry('$key', '$value'));
-    } on Object {
-      return;
+  /// A tap on a notification: handled when the SDK drew it, passed on to the app otherwise.
+  static bool _onResponse(NotificationResponse response, {bool isLaunch = false}) {
+    final data = PushNotifier.decodePayload(response.payload);
+    if (data == null) {
+      if (_ownsPlugin) _onOtherResponse?.call(response);
+      return false;
     }
-    final target = await handleTap(
-      data: data,
-      config: _config,
-      tracker: _tracker ?? _newTracker(_config),
-      buttonIndex: buttonIndexOf(response.actionId, PushNotifier.buttonActionPrefix),
+    _finishTap(
+      handleTap(
+        data: data,
+        config: _config,
+        tracker: _tracker ?? _newTracker(_config),
+        buttonIndex: buttonIndexOf(response.actionId, PushNotifier.buttonActionPrefix),
+      ),
+      isLaunch: isLaunch,
     );
-    _open(target, isLaunch: isLaunch);
+    return true;
   }
 
-  /// A tap on a push the OS drew (the app was in the background).
-  static Future<void> _onSystemTap(RemoteMessage message, {bool isLaunch = false}) async {
-    final target = await handleTap(
-      data: PushPayload.fromMessageData(message.data),
-      config: _config,
-      tracker: _tracker ?? _newTracker(_config),
+  /// A tap on a push the OS drew (the app was in the background). Other apps' and services'
+  /// pushes are left to the app.
+  static void _onSystemTap(RemoteMessage message, {bool isLaunch = false}) {
+    final data = PushPayload.fromMessageData(message.data);
+    if (!PushPayload.isOptikpiPush(data)) return;
+    _finishTap(
+      handleTap(data: data, config: _config, tracker: _tracker ?? _newTracker(_config)),
+      isLaunch: isLaunch,
     );
-    _open(target, isLaunch: isLaunch);
+  }
+
+  /// Opens the target first; the reports go out alongside and never hold it up.
+  static void _finishTap(TapResult result, {required bool isLaunch}) {
+    _open(result.target, isLaunch: isLaunch);
+    unawaited(result.reports.catchError((Object error) => pushWarn('Report failed: $error')));
   }
 
   static void _open(String? target, {required bool isLaunch}) {

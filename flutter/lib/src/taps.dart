@@ -8,44 +8,51 @@ import 'tracker.dart';
 /// Opens a push's target: a path of your app (e.g. `/wallet/deposit`) or an http(s) URL.
 typedef PushOpenHandler = FutureOr<void> Function(String target);
 
-/// Handles a tap on a push: reports it and returns where it leads (null: just opens the app).
+/// What a tap on a push leads to: its [target] (null: just opens the app) and its [reports].
+final class TapResult {
+  const TapResult(this.target, this.reports);
+
+  final String? target;
+
+  /// Completes once the impression and click are sent or kept for later. Open [target] first:
+  /// the reports never hold up the tap.
+  final Future<void> reports;
+}
+
+/// Handles a tap on a push: starts its reports and returns where it leads.
 ///
 /// [buttonIndex] is the tapped button's index in `data.buttons`, or null for the push itself.
 /// The impression is reported too, since a push the OS drew never reached the SDK (OptiKPI
 /// counts it once, so a push the SDK drew isn't counted twice). A dismiss button is not a
 /// click.
-Future<String?> handleTap({
+TapResult handleTap({
   required Map<String, String> data,
   required PushConfig config,
   required PushTracker tracker,
   int? buttonIndex,
-}) async {
+}) {
   pushLog('push tapped, button $buttonIndex, trackingId ${PushPayload.trackingId(data)}');
-  final reports = <Future<void>>[tracker.track(data, PushTracker.impression)];
   String? target;
+  var isClick = false;
   if (buttonIndex != null) {
     final buttons = PushPayload.buttons(data);
-    if (buttonIndex < 0 || buttonIndex >= buttons.length) {
-      await Future.wait(reports);
-      return null;
+    if (buttonIndex >= 0 && buttonIndex < buttons.length && !buttons[buttonIndex].isDismiss) {
+      target = PushPayload.buttonTarget(
+        buttons[buttonIndex],
+        appLinks: config.appLinks,
+        customActionRoutes: config.customActionRoutes,
+      );
+      isClick = true;
     }
-    final button = buttons[buttonIndex];
-    if (button.isDismiss) {
-      await Future.wait(reports);
-      return null;
-    }
-    target = PushPayload.buttonTarget(
-      button,
-      appLinks: config.appLinks,
-      customActionRoutes: config.customActionRoutes,
-    );
-    reports.add(tracker.track(data, PushTracker.click));
   } else {
     target = PushPayload.tapTarget(data);
-    if (PushPayload.shouldTrackTapClick(data)) reports.add(tracker.track(data, PushTracker.click));
+    isClick = PushPayload.shouldTrackTapClick(data);
   }
-  await Future.wait(reports);
-  return target;
+  final reports = Future.wait([
+    tracker.track(data, PushTracker.impression),
+    if (isClick) tracker.track(data, PushTracker.click),
+  ]);
+  return TapResult(target, reports);
 }
 
 /// The button index in a notification action id (`optikpi_button_<index>`), or null.

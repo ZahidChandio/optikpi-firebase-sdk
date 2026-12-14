@@ -46,6 +46,45 @@ void main() {
     expect(details.timeoutAfter, 600000);
   });
 
+  test("OptiKPI's timer fields; dismiss_on_expire false keeps the push after its end", () {
+    final details = android({
+      'notification_type': 'timer',
+      'timer_end_at': '2026-01-01T00:00:00Z',
+      'dismiss_on_expire': 'false',
+    });
+    expect(details.when, 1767225600000);
+    expect(details.chronometerCountDown, isTrue);
+    expect(details.timeoutAfter, isNull);
+  });
+
+  test('ids are random, so two pushes handled at once never share one', () {
+    final ids = {for (var i = 0; i < 50; i++) PushNotifier.nextId()};
+    expect(ids.length, greaterThan(45));
+    expect(ids.every((id) => id > 0), isTrue);
+  });
+
+  test("the payload marks the SDK's own notifications", () {
+    final data = {'trackingId': 't1', 'url': '/home'};
+    expect(PushNotifier.decodePayload(PushNotifier.encodePayload(data)), data);
+    expect(PushNotifier.decodePayload(jsonEncode(data)), isNull);
+    expect(PushNotifier.decodePayload('app route'), isNull);
+    expect(PushNotifier.decodePayload(null), isNull);
+  });
+
+  test('an image download stops as soon as it passes the limit', () async {
+    var chunksRead = 0;
+    Stream<List<int>> chunks(int count) async* {
+      for (var i = 0; i < count; i++) {
+        chunksRead++;
+        yield List.filled(10, i);
+      }
+    }
+
+    expect(await PushNotifier.readCapped(chunks(100), 25), isNull);
+    expect(chunksRead, 3);
+    expect((await PushNotifier.readCapped(chunks(2), 25))!.length, 20);
+  });
+
   test('a progress push shows a bar', () {
     final details = android({'style': 'progress', 'progressValue': '3', 'progressMax': '4'});
     expect(details.showProgress, isTrue);

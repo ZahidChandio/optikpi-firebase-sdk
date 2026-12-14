@@ -132,6 +132,19 @@ public class ContractFixturesTest {
       assertEquals(name, images.length(), got.images.size());
       for (int j = 0; j < images.length(); j++) assertEquals(name, images.getString(j), got.images.get(j));
       assertEquals(name, want.isNull("intervalMs") ? 0 : want.getInt("intervalMs"), got.intervalMs);
+      if (want.has("dismissOnExpire")) {
+        assertEquals(name, want.getBoolean("dismissOnExpire"), got.dismissOnExpire);
+      }
+    }
+  }
+
+  @Test
+  public void isOptikpiPush() throws Exception {
+    JSONArray all = cases().getJSONArray("isOptikpiPush");
+    for (int i = 0; i < all.length(); i++) {
+      JSONObject testCase = all.getJSONObject(i);
+      assertEquals(testCase.toString(), testCase.getBoolean("expected"),
+          PushPayload.isOptikpiPush(stringMap(testCase.getJSONObject("data"))));
     }
   }
 

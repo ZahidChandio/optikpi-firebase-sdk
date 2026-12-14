@@ -61,7 +61,7 @@ final class PushTracker {
     // the kept ones follow; while the endpoint is down they wait, rather than each new report
     // retrying all of them.
     return _enqueue(() async {
-      if (await _deliver(data, trackingId, status, 1)) await _sendPending(skipKey: key);
+      if (await _deliver(trackingId, status, 1)) await _sendPending(skipKey: key);
     });
   }
 
@@ -92,37 +92,35 @@ final class PushTracker {
   static bool isExpired(Object? sentAt, int now) =>
       sentAt is! int || now - sentAt > sentKeep.inMilliseconds;
 
-  /// True when the report is sent (now or earlier).
-  Future<bool> _deliver(
-    Map<String, String> data,
-    String trackingId,
-    String status,
-    int attempt,
-  ) async {
+  /// True when the report is sent (now or earlier). It's kept before the send and removed once
+  /// sent, so the OS ending the isolate mid-send doesn't lose it. A kept report holds only the
+  /// tracking id, status and attempts, never the push's text or links.
+  Future<bool> _deliver(String trackingId, String status, int attempt) async {
     final key = '${status}_$trackingId';
+    final pendingKey = '$_pendingPrefix$key';
     if (await _prefs.containsKey('$_sentPrefix$key')) {
-      await _prefs.remove('$_pendingPrefix$key');
+      await _prefs.remove(pendingKey);
       return true;
     }
-    if (await _send(data, trackingId, status)) {
+    final isKept =
+        await _prefs.containsKey(pendingKey) || (await _pendingKeys()).length < maxPending;
+    if (isKept) await _prefs.setString(pendingKey, pendingEntry(trackingId, status, attempt));
+    if (await _send(trackingId, status)) {
       await _prefs.setInt('$_sentPrefix$key', _now().millisecondsSinceEpoch);
-      await _prefs.remove('$_pendingPrefix$key');
+      await _prefs.remove(pendingKey);
       pushLog('$status sent for $trackingId');
       return true;
     }
-    final isKept = await _prefs.containsKey('$_pendingPrefix$key');
-    final pendingCount = isKept ? 0 : (await _pendingKeys()).length;
-    if (attempt >= maxAttempts || (!isKept && pendingCount >= maxPending)) {
-      await _prefs.remove('$_pendingPrefix$key');
+    if (!isKept || attempt >= maxAttempts) {
+      await _prefs.remove(pendingKey);
       pushWarn('$status for $trackingId dropped after $attempt tries');
-      return false;
     }
-    await _prefs.setString(
-      '$_pendingPrefix$key',
-      jsonEncode({'status': status, 'attempt': attempt, 'data': data}),
-    );
     return false;
   }
+
+  /// What's kept of a report: `{"trackingId", "status", "attempts"}`.
+  static String pendingEntry(String trackingId, String status, int attempts) =>
+      jsonEncode({'trackingId': trackingId, 'status': status, 'attempts': attempts});
 
   Future<Set<String>> _pendingKeys() async =>
       (await _prefs.getKeys()).where((key) => key.startsWith(_pendingPrefix)).toSet();
@@ -133,16 +131,19 @@ final class PushTracker {
       if (key == skipKey) continue;
       try {
         final entry = jsonDecode((await _prefs.getString(prefKey))!) as Map<String, dynamic>;
-        final data = (entry['data'] as Map).map((key, value) => MapEntry('$key', '$value'));
-        final trackingId = PushPayload.trackingId(data);
+        // An older build kept the whole push: only its tracking id is used.
+        final oldData = entry['data'];
+        final trackingId = oldData is Map
+            ? PushPayload.trackingId(oldData.map((key, value) => MapEntry('$key', '$value')))
+            : entry['trackingId'];
         final status = entry['status'];
-        if (trackingId == null || status is! String) {
+        if (trackingId is! String || trackingId.isEmpty || status is! String) {
           await _prefs.remove(prefKey);
           continue;
         }
-        final attempt = entry['attempt'];
+        final attempts = entry['attempts'] ?? entry['attempt'];
         // The endpoint is down again: the rest wait for the next report or init.
-        if (!await _deliver(data, trackingId, status, (attempt is int ? attempt : 1) + 1)) return;
+        if (!await _deliver(trackingId, status, (attempts is int ? attempts : 1) + 1)) return;
       } on Object {
         await _prefs.remove(prefKey);
       }
@@ -150,7 +151,7 @@ final class PushTracker {
   }
 
   /// True on a 2xx answer.
-  Future<bool> _send(Map<String, String> data, String trackingId, String status) async {
+  Future<bool> _send(String trackingId, String status) async {
     try {
       final response = await _client
           .post(

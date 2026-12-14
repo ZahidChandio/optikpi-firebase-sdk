@@ -27,6 +27,7 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
@@ -154,9 +155,17 @@ final class PushNotifier {
       builder.setStyle(new NotificationCompat.BigPictureStyle().bigPicture(slides.get(0)).setSummaryText(body));
     } else if (banner != null && style.type.equals(PushPayload.Style.BANNER_OVERLAY)) {
       builder.setStyle(new NotificationCompat.DecoratedCustomViewStyle())
-          .setCustomBigContentView(overlayView(context, banner, title, body));
+          // A custom view travels to the system with its pixels: kept within the same budget.
+          .setCustomBigContentView(overlayView(context, fitBudget(Collections.singletonList(banner)).get(0), title, body));
     } else if (banner != null) {
       builder.setStyle(new NotificationCompat.BigPictureStyle().bigPicture(banner).setSummaryText(body));
+    }
+    // A timer's removal counts from this post, so set it again from now; an offer that ended
+    // while the images loaded isn't posted again.
+    if (style.type.equals(PushPayload.Style.TIMER)) {
+      long left = style.endsAt - System.currentTimeMillis();
+      if (left <= 0) return true;
+      if (style.dismissOnExpire) builder.setTimeoutAfter(left);
     }
     // A push the player already tapped or dismissed stays gone; otherwise the update replaces it
     // silently.
@@ -170,8 +179,8 @@ final class PushNotifier {
       builder.setWhen(style.endsAt)
           .setShowWhen(true)
           .setUsesChronometer(true)
-          .setChronometerCountDown(true)
-          .setTimeoutAfter(style.endsAt - now);
+          .setChronometerCountDown(true);
+      if (style.dismissOnExpire) builder.setTimeoutAfter(style.endsAt - now);
     } else if (style.type.equals(PushPayload.Style.PROGRESS)) {
       // setProgress takes whole numbers: scale, so 2.5 of 4 still draws as 62.5%.
       builder.setProgress(PROGRESS_SCALE,
@@ -274,10 +283,13 @@ final class PushNotifier {
 
   private static PendingIntent openIntent(
       Context context, OptikpiPush.Config config, String payload, int buttonIndex, int notificationId) {
+    // No FLAG_ACTIVITY_CLEAR_TOP: a tap while the app is open must not close the screen the
+    // player is on (a game, a bet slip).
     Intent intent = launchIntent(context, config.launchActivity)
         .setData(intentId(notificationId, buttonIndex))
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
         .putExtra(OptikpiPush.EXTRA_PAYLOAD, payload)
+        .putExtra(LaunchSecret.EXTRA, LaunchSecret.get(context))
         .putExtra(OptikpiPush.EXTRA_BUTTON_INDEX, buttonIndex)
         .putExtra(DismissReceiver.EXTRA_NOTIFICATION_ID, notificationId);
     // Each button of each notification needs its own request code, or the extras are shared.
@@ -321,7 +333,8 @@ final class PushNotifier {
       BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
       BitmapFactory.Options options = new BitmapFactory.Options();
       options.inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, maxSide);
-      return BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
+      Bitmap decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
+      return decoded == null ? null : fitSide(decoded, maxSide);
     } catch (Exception e) {
       Log.w(OptikpiPush.TAG, "Push image not loaded: " + e.getMessage());
       return null;
@@ -341,6 +354,26 @@ final class PushNotifier {
       }
       return out.toByteArray();
     }
+  }
+
+  /**
+   * Scaled down so the longest side is at most {@code maxSide}: a 1920×1080 banner would
+   * otherwise stay an 8MB bitmap, and Android drops a notification view that large.
+   */
+  private static Bitmap fitSide(Bitmap bitmap, int maxSide) {
+    int[] size = fittedSize(bitmap.getWidth(), bitmap.getHeight(), maxSide);
+    if (size[0] == bitmap.getWidth() && size[1] == bitmap.getHeight()) return bitmap;
+    Bitmap scaled = Bitmap.createScaledBitmap(bitmap, size[0], size[1], true);
+    if (scaled != bitmap) bitmap.recycle();
+    return scaled;
+  }
+
+  /** Width and height with the longest side at most {@code maxSide}, keeping the shape. */
+  static int[] fittedSize(int width, int height, int maxSide) {
+    int longest = Math.max(width, height);
+    if (longest <= maxSide) return new int[] {width, height};
+    double scale = (double) maxSide / longest;
+    return new int[] {Math.max(1, (int) Math.round(width * scale)), Math.max(1, (int) Math.round(height * scale))};
   }
 
   /** The largest power of two that keeps the longest side at or above {@code maxSide}. */

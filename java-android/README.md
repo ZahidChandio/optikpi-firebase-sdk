@@ -50,6 +50,17 @@ arrives in `onNewIntent`, where `getIntent()` is still the old intent: pass the 
 Android restores the activity (`savedInstanceState` isn't null) it hands back the intent that
 first opened it, which was already handled.
 
+`handleIntent` opens the target first and sends the reports in the background. It handles only
+OptiKPI push taps and returns false for anything else. A tap on a notification the SDK drew
+carries a secret made once per install, so another app can't start your activity with a made-up
+push and a URL of its choice. A tap on a push Android drew itself in the background can't carry
+it, so that one opens only paths inside your app (`/...`), not URLs.
+
+A tap doesn't clear the activities above the launch activity, so the screen the player is on
+stays. With the default launch mode, a tap while the app is open starts the launch activity
+again on top; set `android:launchMode="singleTop"` (or `singleTask`) on it to get `onNewIntent`
+instead.
+
 ```java
 @Override protected void onCreate(Bundle savedInstanceState) {
   super.onCreate(savedInstanceState);
@@ -82,20 +93,27 @@ a player is logged in (step 3 sends it again after the next login).
 it sends OptiKPI (and clears it on logout), and serves `trackUrl`: it forwards the JSON body to
 OptiKPI's ingest URL with `Authorization: Bearer <ingest token>`. The token stays on the server.
 Use `trackingHeaders(data -> Map.of(...))` to add headers your endpoint needs. Every report
-carries `x-sdk-version: optikpi_push-java-android/{version}`. A report that fails (no network,
-server down) is kept and sent again after the next report that gets through, or at the next
-`init`, so the endpoint may get the same report more than once; OptiKPI counts it once.
+carries `x-sdk-version: optikpi_push-java-android/{version}`. Each report is kept before it's
+sent, so it survives Android ending the process; one that fails (no network, server down) is sent
+again after the next report that gets through, or at the next `init`, so the endpoint may get the
+same report more than once; OptiKPI counts it once. A kept report holds only the tracking id,
+status and attempts, and on a resend `trackingHeaders` gets only `trackingId`.
 
 ### Already have a FirebaseMessagingService?
 
-Only one service gets FCM messages. Remove the SDK's and call it from yours:
+Only one service gets FCM messages. Remove the SDK's and call it from yours. `handleMessage`
+handles only OptiKPI pushes (they carry a tracking id or `optikpiKey`) and returns false for the
+rest, which stay yours:
 
 ```xml
 <service android:name="com.optikpi.push.OptikpiPushMessagingService" tools:node="remove" />
 ```
 
 ```java
-@Override public void onMessageReceived(RemoteMessage message) { OptikpiPush.handleMessage(this, message); }
+@Override public void onMessageReceived(RemoteMessage message) {
+  if (OptikpiPush.handleMessage(this, message)) return;
+  // Your own pushes.
+}
 @Override public void onNewToken(String token) { OptikpiPush.handleNewToken(token); }
 ```
 
@@ -116,11 +134,12 @@ OptikpiPush.showTest(this, Map.of(
 
 ## Push styles
 
-The fields are in [`../contract/push-payload.md`](../contract/push-payload.md#push-styles)
-(proposed names, for OptiKPI to confirm).
+The fields are in [`../contract/push-payload.md`](../contract/push-payload.md#push-styles):
+OptiKPI's `notification_type` (`timer`, `progress_bar`) with its `timer_*` and `progress_*`
+fields, plus `style` for the carousel and banner overlay.
 
-- **Timer**: a live countdown in the header; the push is removed at the end, and one that arrives
-  after its end isn't shown.
+- **Timer**: a live countdown in the header; the push is removed at the end (unless
+  `dismiss_on_expire` is `false`), and one that arrives after its end isn't shown.
 - **Progress**: a progress bar.
 - **Carousel**: the images flip in the expanded notification (up to 5, every `intervalMs`).
 - **Banner overlay**: title and body drawn over the banner in the expanded notification.

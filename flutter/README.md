@@ -60,6 +60,7 @@ Future<void> main() async {
     onOpen: (target) => router.go(target),                // a path or an http(s) URL
     onNewToken: sendTokenToYourServer,
     androidIcon: '@drawable/ic_stat_notification',        // white on transparent
+    registerBackgroundHandler: true,                      // see below
   );
   runApp(const MyApp());
 }
@@ -68,10 +69,49 @@ Future<void> main() async {
 Without `onOpen`, http(s) targets open in the browser and paths do nothing. A tap that launched
 the app reaches `onOpen` after the first frame, so the router is ready.
 
-`init` registers a background handler. If your app registers its own
-`FirebaseMessaging.onBackgroundMessage`, pass `registerBackgroundHandler: false` and call
-`OptikpiPush.handleBackgroundMessage(message)` from it (a top-level function with
-`@pragma('vm:entry-point')`).
+**The SDK only acts on OptiKPI's pushes** (those with a tracking id or `optikpiKey`). Other
+messages, and taps on other notifications, are left to the app. It takes over nothing of the
+app's unless asked:
+
+- **Background messages.** Firebase keeps one background handler per app. With
+  `registerBackgroundHandler: true`, `init` registers the SDK's, which draws OptiKPI's data-only
+  pushes and ignores the rest. If your app has its own, leave it false (the default) and call
+  `OptikpiPush.handleBackgroundMessage(message)` from it; it returns false for messages that
+  aren't OptiKPI's. Without either, data-only pushes aren't drawn in the background.
+
+  ```dart
+  @pragma('vm:entry-point')
+  Future<void> onBackgroundMessage(RemoteMessage message) async {
+    if (await OptikpiPush.handleBackgroundMessage(message)) return;
+    // your own messages
+  }
+  ```
+
+- **Foreground messages.** `init` listens to `FirebaseMessaging.onMessage`, which allows many
+  listeners; your own listener keeps working and can skip `OptikpiPush.isOptikpiPush(message.data)`.
+- **flutter_local_notifications**, which keeps one tap callback per app. By default the SDK
+  initializes it; taps on your app's own notifications go to `onOtherNotificationResponse`. If
+  your app initializes the plugin itself, pass `initializeLocalNotifications: false` and forward
+  responses (use the same `androidIcon` as your own initialization):
+
+  ```dart
+  await plugin.initialize(
+    settings: settings,
+    onDidReceiveNotificationResponse: (response) {
+      if (OptikpiPush.handleNotificationResponse(response)) return;
+      // your own notifications
+    },
+  );
+  final launch = await plugin.getNotificationAppLaunchDetails();
+  final response = launch?.notificationResponse;
+  if (launch?.didNotificationLaunchApp == true && response != null) {
+    OptikpiPush.handleNotificationResponse(response, isLaunch: true);
+  }
+  ```
+
+On a tap, the SDK opens the target first and sends the impression and click alongside, so a
+slow network never holds up the tap. The tap that launched the app is handled once, even if
+`init` runs again.
 
 **2. After login**, ask for permission, then send the token to your server:
 
@@ -114,7 +154,8 @@ So OptiKPI should send **data-only pushes to Android** (buttons, styles, impress
 
 On Android, a carousel and a banner-overlay push show the banner (the first carousel image); the
 Java SDK flips the images and draws the overlay. The timer counts down in the header and the push
-is removed at the end; a timer push that arrives after its end isn't shown.
+is removed at the end, unless `dismiss_on_expire` is `false`; a timer push that arrives after its
+end isn't shown. Images over 5 MB are dropped as soon as the download passes that size.
 
 ## Debug and test
 
@@ -128,8 +169,9 @@ await OptikpiPush.showTest({
   'body': 'Deposit today for 50 free spins',
   'bannerImageUrl': 'https://picsum.photos/720/360',
   'url': '/promotions',
-  'style': 'progress',
-  'progressValue': '60',
+  'notification_type': 'progress_bar',
+  'progress_current': '60',
+  'progress_max': '100',
   'buttons': '[{"label":"Deposit","action":{"type":"deeplink","value":"app://deposit"}}]',
 });
 ```

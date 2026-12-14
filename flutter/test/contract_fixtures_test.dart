@@ -66,6 +66,16 @@ void main() {
     }
   });
 
+  test('OptiKPI push or not', () {
+    for (final c in section('isOptikpiPush')) {
+      expect(
+        PushPayload.isOptikpiPush(stringMap(c['data'])),
+        c['expected'],
+        reason: '${c['data']}',
+      );
+    }
+  });
+
   test('push style', () {
     for (final c in section('pushStyle')) {
       final style = PushPayload.style(stringMap(c['data']));
@@ -76,6 +86,8 @@ void main() {
         'progressMax': style.progressMax,
         'images': style.images,
         'intervalMs': style.intervalMs,
+        if ((c['expected'] as Map).containsKey('dismissOnExpire'))
+          'dismissOnExpire': style.dismissOnExpire,
       };
       expect(got, c['expected'], reason: c['name'] as String);
     }

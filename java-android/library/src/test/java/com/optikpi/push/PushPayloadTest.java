@@ -1,5 +1,6 @@
 package com.optikpi.push;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
@@ -78,5 +79,20 @@ public class PushPayloadTest {
   public void imagesAreDecodedNearTheirDrawnSize() {
     assertEquals(1, PushNotifier.sampleSize(256, 256, 256));
     assertEquals(4, PushNotifier.sampleSize(1200, 800, 256));
+  }
+
+  @Test
+  public void aBannerIsScaledToItsDrawnSize() {
+    // 1920×1080 decodes at full size (half would be under 1024), then is scaled down.
+    assertEquals(1, PushNotifier.sampleSize(1920, 1080, 1024));
+    assertArrayEquals(new int[] {1024, 576}, PushNotifier.fittedSize(1920, 1080, 1024));
+    assertArrayEquals(new int[] {800, 600}, PushNotifier.fittedSize(800, 600, 1024));
+  }
+
+  @Test
+  public void onlyPathsInsideTheAppAreAppPaths() {
+    assertTrue(PushPayload.isAppPath("/wallet"));
+    assertFalse(PushPayload.isAppPath("//evil.example/x"));
+    assertFalse(PushPayload.isAppPath("https://evil.example"));
   }
 }

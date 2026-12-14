@@ -36,6 +36,11 @@ abstract final class PushPayload {
     read(data, 'notification_id'),
   ]);
 
+  /// True for a push OptiKPI sent: it has a tracking id or OptiKPI's `optikpiKey`. The SDK leaves
+  /// every other push (the app's own backend, another CRM) to the app.
+  static bool isOptikpiPush(Map<String, String>? data) =>
+      trackingId(data) != null || read(data, 'optikpiKey') != null;
+
   static String? title(Map<String, String>? data) => read(data, 'title');
 
   /// `message` or `body`, with `supplemental` under it (except on betting pushes, where it's a
@@ -95,25 +100,26 @@ abstract final class PushPayload {
   /// The push's style; a style whose fields are missing or unusable is [PushStyleType.plain].
   static PushStyle style(Map<String, String>? data) {
     final images = carouselImages(data);
+    // OptiKPI's sender names timer and progress pushes in `notification_type`; `style` covers
+    // the rest (and older test pushes).
     final type =
-        switch (read(data, 'style')?.toLowerCase()) {
-          'timer' => PushStyleType.timer,
-          'progress' => PushStyleType.progress,
-          'carousel' => PushStyleType.carousel,
-          'banneroverlay' => PushStyleType.bannerOverlay,
-          _ => null,
-        } ??
+        _styleType(read(data, 'notification_type')) ??
+        _styleType(read(data, 'style')) ??
         (images.length >= 2 ? PushStyleType.carousel : PushStyleType.plain);
 
     switch (type) {
       case PushStyleType.timer:
-        final end = read(data, 'timerEndsAt');
-        if (end == null || !_digits.hasMatch(end) || end.length > 13) break;
-        final value = int.parse(end);
-        return PushStyle._(type, endsAt: end.length < 12 ? value * 1000 : value);
+        final endsAt = timerEnd(read(data, 'timer_end_at') ?? read(data, 'timerEndsAt'));
+        if (endsAt == null) break;
+        final dismiss = read(data, 'dismiss_on_expire')?.toLowerCase();
+        return PushStyle._(
+          type,
+          endsAt: endsAt,
+          dismissOnExpire: dismiss != 'false' && dismiss != '0',
+        );
       case PushStyleType.progress:
-        final value = _numberOrNull(read(data, 'progressValue'));
-        final rawMax = read(data, 'progressMax');
+        final value = _numberOrNull(read(data, 'progress_current') ?? read(data, 'progressValue'));
+        final rawMax = read(data, 'progress_max') ?? read(data, 'progressMax');
         final max = rawMax == null ? 100.0 : _numberOrNull(rawMax);
         if (value == null || max == null || max <= 0) break;
         return PushStyle._(type, progressValue: value.clamp(0, max).toDouble(), progressMax: max);
@@ -127,6 +133,47 @@ abstract final class PushPayload {
         break;
     }
     return PushStyle.plain;
+  }
+
+  static PushStyleType? _styleType(String? requested) => switch (requested?.toLowerCase()) {
+    'timer' => PushStyleType.timer,
+    'progress' || 'progress_bar' => PushStyleType.progress,
+    'carousel' => PushStyleType.carousel,
+    'banneroverlay' => PushStyleType.bannerOverlay,
+    _ => null,
+  };
+
+  static final RegExp _isoTime = RegExp(
+    r'^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|z|([+-])(\d{2}):?(\d{2}))$',
+  );
+
+  /// The timer's end in epoch milliseconds: epoch milliseconds or seconds (digits only, at most
+  /// 13; fewer than 12 means seconds), or an ISO 8601 time with `Z` or an offset. Else null.
+  static int? timerEnd(String? end) {
+    if (end == null) return null;
+    if (_digits.hasMatch(end)) {
+      if (end.length > 13) return null;
+      final value = int.parse(end);
+      return end.length < 12 ? value * 1000 : value;
+    }
+    final match = _isoTime.firstMatch(end);
+    if (match == null) return null;
+    int part(int group) => int.parse(match.group(group)!);
+    final (year, month, day, hour, minute) = (part(1), part(2), part(3), part(4), part(5));
+    final second = match.group(6) == null ? 0 : part(6);
+    final fraction = match.group(7) ?? '';
+    final millis = fraction.isEmpty ? 0 : int.parse('${fraction}00'.substring(0, 3));
+    var offsetMinutes = 0;
+    if (match.group(9) != null) {
+      final (offsetHours, offsetMins) = (part(10), part(11));
+      if (offsetHours > 18 || offsetMins > 59) return null;
+      offsetMinutes = (match.group(9) == '-' ? -1 : 1) * (offsetHours * 60 + offsetMins);
+    }
+    if (month < 1 || month > 12 || hour > 23 || minute > 59 || second > 59) return null;
+    final utc = DateTime.utc(year, month, day, hour, minute, second, millis);
+    // DateTime.utc rolls an impossible day (February 30) into the next month.
+    if (utc.month != month || utc.day != day) return null;
+    return utc.millisecondsSinceEpoch - offsetMinutes * 60000;
   }
 
   /// `▰▰▰▰▰▰▱▱▱▱ 60%`: 10 cells, then the percentage (where there's no progress bar).
@@ -262,8 +309,7 @@ abstract final class PushPayload {
   }
 
   static String? _deepLinkTarget(String link, Map<String, String> appLinks) {
-    if (link.isEmpty) return null;
-    if (link.startsWith('//')) return null;
+    if (link.isEmpty || !isSafeTarget(link)) return null;
     if (link.startsWith('/') || isWebUrl(link)) return link;
     final uri = Uri.tryParse(link);
     if (uri == null) return null;
@@ -275,6 +321,9 @@ abstract final class PushPayload {
 
   /// True for an http(s) URL with a host.
   static bool isWebUrl(String? value) => _webUrlOrNull(value) != null;
+
+  /// A path inside the app: starts with `/`, but not `//` (another site).
+  static bool isAppPath(String value) => value.startsWith('/') && !value.startsWith('//');
 
   static String? _webUrlOrNull(String? value) {
     if (value == null || value.isEmpty) return null;
@@ -332,6 +381,7 @@ final class PushStyle {
     this.progressMax,
     this.images = const [],
     this.intervalMs,
+    this.dismissOnExpire = true,
   });
 
   static const PushStyle plain = PushStyle._(PushStyleType.plain);
@@ -352,6 +402,10 @@ final class PushStyle {
 
   /// [PushStyleType.carousel]: time per image, 1000…10000 ms.
   final int? intervalMs;
+
+  /// [PushStyleType.timer]: remove the notification at the end (`dismiss_on_expire`, default
+  /// true).
+  final bool dismissOnExpire;
 
   /// The contract's name for [type], as `contract/fixtures` writes it.
   String get name => type.name;

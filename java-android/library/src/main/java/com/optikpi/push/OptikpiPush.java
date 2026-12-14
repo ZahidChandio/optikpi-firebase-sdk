@@ -50,7 +50,10 @@ public final class OptikpiPush {
     void onNewToken(@NonNull String token);
   }
 
-  /** Headers for the tracking call, e.g. your environment header. Runs off the main thread. */
+  /**
+   * Headers for the tracking call, e.g. your environment header. Runs off the main thread. A
+   * report sent again after a failure has only {@code trackingId} in {@code pushData}.
+   */
   public interface TrackingHeaders {
     @NonNull
     Map<String, String> headers(@NonNull Map<String, String> pushData);
@@ -201,21 +204,25 @@ public final class OptikpiPush {
 
   /**
    * For apps with their own FirebaseMessagingService: call from its onMessageReceived.
-   * Draws the push and, once it's shown, tracks its impression. Blocking, up to ~17s (images, then the impression): call it there only.
+   * Draws an OptiKPI push and, once it's shown, tracks its impression. Blocking, up to ~17s
+   * (images, then the impression): call it there only. Returns false, without doing anything,
+   * for a push that isn't OptiKPI's (no tracking id or {@code optikpiKey}): handle that one
+   * yourself.
    */
-  public static void handleMessage(@NonNull Context context, @NonNull RemoteMessage message) {
+  public static boolean handleMessage(@NonNull Context context, @NonNull RemoteMessage message) {
     Context appContext = context.getApplicationContext();
     Map<String, String> data = new HashMap<>(message.getData());
+    if (!PushPayload.isOptikpiPush(data)) return false;
     RemoteMessage.Notification notification = message.getNotification();
     String title = notification != null && notification.getTitle() != null
         ? notification.getTitle() : PushPayload.title(data);
     String body = notification != null && notification.getBody() != null
         ? notification.getBody() : PushPayload.body(data);
     debug("push received, trackingId " + PushPayload.trackingId(data));
-    if (body == null && title == null) return;
+    if (body == null && title == null) return true;
     if (!SeenMessages.isFirstDelivery(appContext, message.getMessageId(), System.currentTimeMillis())) {
       debug("push " + message.getMessageId() + " already drawn: FCM delivered it twice");
-      return;
+      return true;
     }
 
     String imageUrl = PushPayload.imageUrl(data);
@@ -236,6 +243,7 @@ public final class OptikpiPush {
         Log.w(TAG, "Impression still sending when the message handling ended");
       }
     }
+    return true;
   }
 
   /** For apps with their own FirebaseMessagingService: call from its onNewToken. */
@@ -247,17 +255,32 @@ public final class OptikpiPush {
   /**
    * Call from the launch activity's onCreate (with getIntent(), only when savedInstanceState is
    * null) and onNewIntent (with its intent, after setIntent). Returns true when the intent was
-   * a push tap (then handled: tracked and its target opened).
+   * an OptiKPI push tap (then handled: its target opened, then tracked).
+   *
+   * <p>Any app can start the launch activity, so only a tap on a notification this SDK drew
+   * (it carries a per-install secret) may open a URL. A tap on a push Android drew itself in the
+   * background can't carry the secret: it opens only paths inside the app.
    */
   public static boolean handleIntent(@NonNull Activity activity, @Nullable Intent intent) {
     // Reopened from recent apps, Android hands back the intent the tap already used.
     if (intent == null || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) {
       return false;
     }
+    Context appContext = activity.getApplicationContext();
+    boolean isDrawnBySdk = intent.hasExtra(EXTRA_PAYLOAD);
+    String secret = intent.getStringExtra(LaunchSecret.EXTRA);
+    intent.removeExtra(LaunchSecret.EXTRA);
+    if (isDrawnBySdk && !LaunchSecret.matches(appContext, secret)) {
+      intent.removeExtra(EXTRA_PAYLOAD);
+      intent.removeExtra(EXTRA_BUTTON_INDEX);
+      intent.removeExtra(DismissReceiver.EXTRA_NOTIFICATION_ID);
+      Log.w(TAG, "Ignored a launch intent with push data that this SDK didn't create");
+      return false;
+    }
     Map<String, String> data = consumePushData(intent);
     if (data == null) return false;
-    int buttonIndex = intent.getIntExtra(EXTRA_BUTTON_INDEX, -1);
-    int notificationId = intent.getIntExtra(DismissReceiver.EXTRA_NOTIFICATION_ID, -1);
+    int buttonIndex = isDrawnBySdk ? intent.getIntExtra(EXTRA_BUTTON_INDEX, -1) : -1;
+    int notificationId = isDrawnBySdk ? intent.getIntExtra(DismissReceiver.EXTRA_NOTIFICATION_ID, -1) : -1;
     intent.removeExtra(EXTRA_BUTTON_INDEX);
     intent.removeExtra(DismissReceiver.EXTRA_NOTIFICATION_ID);
     // The SDK's own data URI (PushNotifier.intentId) isn't a link for the app to open.
@@ -265,26 +288,32 @@ public final class OptikpiPush {
       intent.setData(null);
     }
 
-    Context appContext = activity.getApplicationContext();
     // Android closes a notification on a tap of its body (auto-cancel), not of its buttons.
     if (notificationId != -1) NotificationManagerCompat.from(appContext).cancel(PushNotifier.TAG, notificationId);
-    // A push Android drew itself never reached handleMessage: record its impression now.
-    PushTracker.track(appContext, data, PushTracker.IMPRESSION);
 
     debug("push tapped, button " + buttonIndex + ", trackingId " + PushPayload.trackingId(data));
     Config current = config();
     String target;
+    boolean isClick;
     if (buttonIndex >= 0) {
       List<PushPayload.Button> buttons = PushPayload.buttons(data);
       if (buttonIndex >= buttons.size()) return true;
       target = PushPayload.buttonTarget(
           buttons.get(buttonIndex), current.appLinks, current.customActionRoutes);
-      PushTracker.track(appContext, data, PushTracker.CLICK);
+      isClick = true;
     } else {
       target = PushPayload.tapTarget(data);
-      if (PushPayload.shouldTrackTapClick(data)) PushTracker.track(appContext, data, PushTracker.CLICK);
+      isClick = PushPayload.shouldTrackTapClick(data);
     }
+    if (target != null && !isDrawnBySdk && !PushPayload.isAppPath(target)) {
+      debug("not opening " + target + ": a tap on a push Android drew opens only app paths");
+      target = null;
+    }
+    // Open first: the reports go out in the background and never hold up the tap.
     if (target != null) open(activity, target, current.openListener);
+    // A push Android drew itself never reached handleMessage: record its impression now.
+    PushTracker.track(appContext, data, PushTracker.IMPRESSION);
+    if (isClick) PushTracker.track(appContext, data, PushTracker.CLICK);
     return true;
   }
 
@@ -305,8 +334,8 @@ public final class OptikpiPush {
   }
 
   /**
-   * The push data in a launch intent, or null when it isn't a push tap. Extras are removed, so a
-   * rotation or re-delivery doesn't handle the tap twice.
+   * The push data in a launch intent, or null when it isn't an OptiKPI push tap. Extras are
+   * removed, so a rotation or re-delivery doesn't handle the tap twice.
    */
   @Nullable
   private static Map<String, String> consumePushData(@NonNull Intent intent) {
@@ -339,6 +368,8 @@ public final class OptikpiPush {
         data.put(key, (String) value);
       }
     }
+    // Another sender's push is the app's to handle: its extras stay.
+    if (!PushPayload.isOptikpiPush(data)) return null;
     intent.replaceExtras((Bundle) null);
     return data;
   }
