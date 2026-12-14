@@ -39,14 +39,10 @@ is already in customers' apps. This repo copies its shape on purpose:
 
 ## Decisions to confirm with OptiKPI
 
-- **Push style fields.** Every SDK reads the names OptiKPI's review says its sender already uses:
-  `notification_type` (`timer`, `progress_bar`), `timer_end_at`, `dismiss_on_expire`,
-  `progress_current`, `progress_max`. The earlier names (`style`, `timerEndsAt`, `progressValue`,
-  `progressMax`) still work. The exact formats weren't checked against the casino app's
-  RichPushPayloadParser.kt (not reachable from here): `timer_end_at` is read as epoch seconds,
-  epoch milliseconds or ISO 8601 with an offset. `timer_format` and `progress_direction` aren't
-  used yet, until OptiKPI says what they mean. Carousel, banner overlay and `timerLabel` are
-  still the SDK's proposal.
+- **Push style fields** are the ones OptiKPI's composer already sends (`notification_type`,
+  `timer_end_at`, `dismiss_on_expire`, `progress_current`, `progress_max`, `progress_direction`,
+  `carousel`, `bannerTextOverlay`, `bannerTextPosition`), as the casino app reads them. `timer_format`,
+  stepping progress and manual carousels aren't drawn yet: see the contract's *Not drawn yet*.
 - **Only OptiKPI's pushes.** Every SDK acts only on pushes with a tracking id or `optikpiKey`,
   and takes over none of the app's handlers unless asked (see each README).
 - **Data-only pushes to Android, `notification` + `mutable-content` to iOS.** Only a push the SDK

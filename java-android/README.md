@@ -134,15 +134,15 @@ OptikpiPush.showTest(this, Map.of(
 
 ## Push styles
 
-The fields are in [`../contract/push-payload.md`](../contract/push-payload.md#push-styles):
-OptiKPI's `notification_type` (`timer`, `progress_bar`) with its `timer_*` and `progress_*`
-fields, plus `style` for the carousel and banner overlay.
+The fields are in [`../contract/push-payload.md`](../contract/push-payload.md#push-styles)
+(the fields OptiKPI's push composer sends).
 
-- **Timer**: a live countdown in the header; the push is removed at the end (unless
-  `dismiss_on_expire` is `false`), and one that arrives after its end isn't shown.
-- **Progress**: a progress bar.
-- **Carousel**: the images flip in the expanded notification (up to 5, every `intervalMs`).
-- **Banner overlay**: title and body drawn over the banner in the expanded notification.
+- **Timer**: a live countdown in the header; with `dismiss_on_expire` (the default) the push is
+  removed at the end, and one that arrives after its end isn't shown.
+- **Progress**: a progress bar; `indeterminate` is a moving bar.
+- **Carousel**: the images flip in the expanded notification (up to 5, every 3 seconds).
+- **Banner overlay**: title and body drawn over the banner at `bannerTextPosition` (top, center or
+  bottom) in the expanded notification.
 
 Only pushes the SDK draws get styles, so OptiKPI should send them to Android as data-only pushes.
 

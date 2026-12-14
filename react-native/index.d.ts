@@ -44,12 +44,15 @@ export type PushStyleType = "plain" | "timer" | "progress" | "carousel" | "banne
 export interface PushStyle {
   type: PushStyleType;
   endsAt: number | null;
+  /** Timer: remove the notification at the end (`dismiss_on_expire`). */
+  dismissOnExpire: boolean | null;
   progressValue: number | null;
   progressMax: number | null;
-  /** False when OptiKPI sent `dismiss_on_expire: false`: a timer push stays after its end. */
-  dismissOnExpire: boolean;
+  progressDirection: "increment" | "decrement" | "static" | "indeterminate" | null;
   images: string[];
-  intervalMs: number | null;
+  /** Carousel: `transition` is `auto`. */
+  autoRotate: boolean | null;
+  textPosition: "top" | "center" | "bottom" | null;
 }
 
 export const VERSION: string;
@@ -98,8 +101,8 @@ export namespace PushPayload {
   function read(data: Record<string, string>, key: string): string | null;
   function pushStyle(data: Record<string, string>): PushStyle;
   function progressText(value: number, max: number): string;
-  function timerText(label: string | null | undefined, endsAt: number): string | null;
-  function styledBody(text: string | null, style: PushStyle, data: Record<string, string>): string | null;
+  function timerText(endsAt: number): string;
+  function styledBody(text: string | null, style: PushStyle): string | null;
   function tapTarget(data: Record<string, string>): string | null;
   function shouldTrackTapClick(data: Record<string, string>): boolean;
   function buttons(data: Record<string, string>): PushButton[];

@@ -65,45 +65,52 @@ are dropped. Android shows at most 3.
 
 ## Push styles
 
-Timer and progress pushes use the names OptiKPI's composer and Firebase provider already send.
-The carousel and banner overlay use `style`: the provider doesn't send them (nor `buttons`,
-`bannerImageUrl` or `url`) yet, so those have nothing to show until it does.
+The fields OptiKPI's push composer sends (`optikpi_app_next`, `firebasePushNotification.utils.ts`).
+A push without them is drawn as a plain push.
 
 | Field | Meaning |
 |---|---|
-| `notification_type` | `timer` or `progress_bar` (any letter case). Anything else: `style` decides. |
-| `style` | `timer`, `progress`, `carousel` or `bannerOverlay` (any letter case). Absent or unknown: `carousel` when `carousel` has 2 or more images, else a plain push. |
-| `timer_end_at` (or `timerEndsAt`) | When the offer ends: epoch milliseconds, epoch seconds (fewer than 12 digits; digits only, at most 13), or an ISO 8601 time with `Z` or an offset, e.g. `2026-01-01T05:00:00+05:00`. |
-| `dismiss_on_expire` | `false` or `0` keeps a timer push up after its end on Android; anything else (or absent) removes it. |
-| `timerLabel` | Optional text with `{time}`, e.g. `Ends at {time}`. `{time}` becomes the end's local clock time. Added under the body where the platform can't show a live countdown. |
-| `progress_current`, `progress_max` (or `progressValue`, `progressMax`) | Numbers; the max defaults to 100. The value is clamped to `0…max`. |
-| `carousel` | As above, plus an optional `intervalMs` (default 3000, kept within 1000…10000). |
+| `notification_type` | `timer` or `progress_bar` (any letter case). Absent or anything else: the picture styles below. |
+| `timer_end_at` | When the offer ends: epoch milliseconds, epoch seconds (fewer than 12 digits; digits only, at most 13), or an ISO 8601 time with `Z` or an offset, e.g. `2026-01-01T05:00:00+05:00`. |
+| `dismiss_on_expire` | `true`, `1` or `yes` (any case) removes the timer push at its end; anything else keeps it. Default `true`. |
+| `timer_format` | `ss`, `mm:ss`, `HH:mm:ss` or `dd:HH:mm:ss`. Not read: see *Not drawn yet*. |
+| `progress_current`, `progress_max` | Numbers. `progress_max` defaults to 100 and is at least 1; `progress_current` defaults to 0 and is clamped to `0…progress_max`. |
+| `progress_direction` | `increment`, `decrement`, `static` or `indeterminate` (any case); anything else is `static`. |
+| `carousel` | JSON string `{"transition": "auto" \| "manual", "images": ["https://…", …]}`. |
+| `bannerTextOverlay` | `true`, `1` or `yes` (any case): title and body drawn over the banner. |
+| `bannerTextPosition` | `top`, `center` or `bottom` (any case); anything else is `bottom`. |
 
-`timer_format` and `progress_direction` are read by the casino app but not yet by the SDKs: what
-their values mean is for OptiKPI to confirm against `RichPushPayloadParser.kt`.
+Which style a push gets, first match:
 
-What each style needs, and what it becomes when that's missing:
+| Style | When |
+|---|---|
+| `timer` | `notification_type: timer` and a valid `timer_end_at` (without one: plain push) |
+| `progress` | `notification_type: progress_bar` |
+| `carousel` | 2 or more http(s) carousel images (the first 5 are used) |
+| `bannerOverlay` | `bannerTextOverlay` on, and a banner (`bannerImageUrl`, else the first carousel image) |
+| `plain` | anything else; a one-image carousel shows that image as the banner, as before |
 
-| Style | Needs | Missing → |
-|---|---|---|
-| timer | a valid `timer_end_at` | plain push |
-| progress | a numeric `progress_current` and a max above 0 | plain push |
-| `carousel` | 2 or more http(s) images (the first 5 are used) | plain push; the first image is the banner, as before |
-| `bannerOverlay` | a banner (`bannerImageUrl`, else the first carousel image) | plain push |
-
-A timer push that arrives after its end isn't shown, and no impression is sent.
+A timer push that arrives after `timer_end_at` isn't shown, and no impression is sent, unless
+`dismiss_on_expire` is off.
 
 How each platform draws them:
 
 | Style | Android (Java, Flutter, React Native) | Web | iOS (Flutter, React Native) |
 |---|---|---|---|
-| timer | Live countdown in the header; the notification is removed at the end (unless `dismiss_on_expire` is `false`). | `timerLabel` under the body; notification `timestamp` set to the end. | `timerLabel` under the body. |
-| progress | Progress bar. | A text bar under the body, e.g. `▰▰▰▰▰▰▱▱▱▱ 60%`. | The same text bar. |
+| `timer` | Live countdown in the header; removed at the end when `dismiss_on_expire`. | `⏱` and the end's local time under the body; notification `timestamp` set to the end. | The same `⏱` line. |
+| `progress` | Progress bar; `indeterminate` is a moving bar. | A text bar under the body, e.g. `▰▰▰▰▰▰▱▱▱▱ 60%` (none for `indeterminate`). | The same text bar. |
 | `carousel` | Java: the images flip in the expanded notification. Flutter and React Native: the first image as the banner. | The first image as the banner. | The first image as the attachment. |
-| `bannerOverlay` | Java: title and body drawn over the banner. Flutter and React Native: banner with the text above it. | Banner with the text above it. | The banner as the attachment. |
+| `bannerOverlay` | Java: title and body drawn over the banner at `bannerTextPosition`. Flutter and React Native: banner with the text above it. | Banner with the text above it. | The banner as the attachment. |
 
 The text bar is 10 cells: `round(value / max × 10)` filled (`▰`), the rest empty (`▱`), then the
 percentage, rounded.
+
+**Not drawn yet** (the OptiKPI casino app's own Android code does these; the SDKs read the fields
+where noted, so a later version can add them):
+- `timer_format`: Android shows the system countdown (`m:ss`, `h:mm:ss`) whatever the format.
+- `progress_direction` `increment` / `decrement`: the bar stays at `progress_current`; it doesn't
+  step through `update_thresholds` over time.
+- `carousel.transition: manual`: Java flips the images on its own too; there are no arrows.
 
 ## Tracking
 

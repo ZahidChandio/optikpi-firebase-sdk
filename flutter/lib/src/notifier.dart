@@ -92,7 +92,9 @@ final class PushNotifier {
   }) async {
     if (title == null && body == null) return false;
     final style = PushPayload.style(data);
-    if (style.type == PushStyleType.timer && style.endsAt! <= _now().millisecondsSinceEpoch) {
+    if (style.type == PushStyleType.timer &&
+        style.dismissOnExpire! &&
+        style.endsAt! <= _now().millisecondsSinceEpoch) {
       pushLog('timer push arrived after its end; not shown');
       return false;
     }
@@ -181,7 +183,7 @@ final class PushNotifier {
     id: content.id,
     title: content.title,
     body: platform == TargetPlatform.iOS
-        ? PushPayload.styledBody(content.body, content.style, content.data)
+        ? PushPayload.styledBody(content.body, content.style)
         : content.body,
     notificationDetails: details(content, config, now: _now(), isUpdate: isUpdate),
     payload: encodePayload(content.data),
@@ -198,6 +200,7 @@ final class PushNotifier {
     final style = content.style;
     final isTimer = style.type == PushStyleType.timer;
     final isProgress = style.type == PushStyleType.progress;
+    final isIndeterminate = isProgress && style.progressDirection == 'indeterminate';
     final buttons = PushPayload.buttons(content.data);
     final StyleInformation? styleInformation = content.banner != null
         ? BigPictureStyleInformation(
@@ -229,12 +232,13 @@ final class PushNotifier {
         usesChronometer: isTimer,
         chronometerCountDown: isTimer,
         // Counted from this post, so an update after the images load is set again from now.
-        timeoutAfter: isTimer && style.dismissOnExpire
+        timeoutAfter: isTimer && style.dismissOnExpire!
             ? style.endsAt! - now.millisecondsSinceEpoch
             : null,
         showProgress: isProgress,
+        indeterminate: isIndeterminate,
         maxProgress: isProgress ? progressScale : 0,
-        progress: isProgress
+        progress: isProgress && !isIndeterminate
             ? (style.progressValue! / style.progressMax! * progressScale).round()
             : 0,
         actions: [

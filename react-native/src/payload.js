@@ -6,7 +6,6 @@ export const MAX_BUTTONS = 3;
 /** At most this many carousel images are used. */
 export const MAX_CAROUSEL_IMAGES = 5;
 
-const DEFAULT_CAROUSEL_INTERVAL_MS = 3000;
 const BUTTON_TYPES = new Set(["deeplink", "url", "dismiss", "custom"]);
 const NUMBER = /^-?\d+(\.\d+)?$/;
 const DIGITS = /^\d+$/;
@@ -125,12 +124,6 @@ export function carouselImages(data) {
   return urls;
 }
 
-function carouselInterval(data) {
-  const raw = carousel(data)?.intervalMs;
-  const interval = raw == null ? null : numberOrNull(String(raw).trim());
-  return Math.round(Math.min(10000, Math.max(1000, interval ?? DEFAULT_CAROUSEL_INTERVAL_MS)));
-}
-
 function numberOrNull(value) {
   return typeof value === "string" && NUMBER.test(value) ? Number(value) : null;
 }
@@ -138,56 +131,71 @@ function numberOrNull(value) {
 const PLAIN = Object.freeze({
   type: "plain",
   endsAt: null,
-  dismissOnExpire: true,
+  dismissOnExpire: null,
   progressValue: null,
   progressMax: null,
+  progressDirection: null,
   images: [],
-  intervalMs: null,
+  autoRotate: null,
+  textPosition: null,
 });
+const PROGRESS_DIRECTIONS = ["increment", "decrement", "static", "indeterminate"];
+const BANNER_TEXT_POSITIONS = ["top", "center", "bottom"];
 
-/** The push's style; a style whose fields are missing or unusable is `plain`. */
-export function pushStyle(data) {
-  const images = carouselImages(data);
-  const type =
-    styleType(read(data, "notification_type")) ??
-    styleType(read(data, "style")) ??
-    (images.length >= 2 ? "carousel" : "plain");
-
-  if (type === "timer") {
-    const endsAt = timerEnd(first(read(data, "timer_end_at"), read(data, "timerEndsAt")));
-    if (endsAt != null) {
-      const dismiss = read(data, "dismiss_on_expire")?.toLowerCase();
-      return { ...PLAIN, type, endsAt, dismissOnExpire: dismiss !== "false" && dismiss !== "0" };
-    }
-  } else if (type === "progress") {
-    const value = numberOrNull(first(read(data, "progress_current"), read(data, "progressValue")));
-    const rawMax = first(read(data, "progress_max"), read(data, "progressMax"));
-    const max = rawMax == null ? 100 : numberOrNull(rawMax);
-    if (value != null && max != null && max > 0) {
-      return { ...PLAIN, type, progressValue: Math.min(max, Math.max(0, value)), progressMax: max };
-    }
-  } else if (type === "carousel") {
-    if (images.length >= 2) return { ...PLAIN, type, images, intervalMs: carouselInterval(data) };
-  } else if (type === "bannerOverlay") {
-    if (bannerUrl(data) != null) return { ...PLAIN, type };
-  }
-  return { ...PLAIN };
+/** `true`, `1` or `yes` (any case); missing is `fallback`. */
+function flag(value, fallback) {
+  if (value == null) return fallback;
+  return ["true", "1", "yes"].includes(value.toLowerCase());
 }
 
-function styleType(requested) {
-  switch (requested?.toLowerCase()) {
-    case "timer":
-      return "timer";
-    case "progress":
-    case "progress_bar":
-      return "progress";
-    case "carousel":
-      return "carousel";
-    case "banneroverlay":
-      return "bannerOverlay";
-    default:
-      return null;
+/**
+ * The push's style, from OptiKPI's fields: `notification_type` (timer, progress_bar) wins over the
+ * picture styles, and a carousel wins over a banner overlay. A style whose fields are missing or
+ * unusable is `plain`.
+ */
+export function pushStyle(data) {
+  const notificationType = read(data, "notification_type")?.toLowerCase();
+  if (notificationType === "timer") {
+    const endsAt = timerEnd(read(data, "timer_end_at"));
+    if (endsAt == null) return { ...PLAIN };
+    return {
+      ...PLAIN,
+      type: "timer",
+      endsAt,
+      dismissOnExpire: flag(read(data, "dismiss_on_expire"), true),
+    };
   }
+  if (notificationType === "progress_bar") {
+    const max = Math.max(1, numberOrNull(read(data, "progress_max")) ?? 100);
+    const value = Math.min(max, Math.max(0, numberOrNull(read(data, "progress_current")) ?? 0));
+    const direction = read(data, "progress_direction")?.toLowerCase();
+    return {
+      ...PLAIN,
+      type: "progress",
+      progressValue: value,
+      progressMax: max,
+      progressDirection: PROGRESS_DIRECTIONS.includes(direction) ? direction : "static",
+    };
+  }
+  const images = carouselImages(data);
+  if (images.length >= 2) {
+    const transition = carousel(data)?.transition;
+    return {
+      ...PLAIN,
+      type: "carousel",
+      images,
+      autoRotate: typeof transition === "string" && transition.trim().toLowerCase() === "auto",
+    };
+  }
+  if (flag(read(data, "bannerTextOverlay"), false) && bannerUrl(data) != null) {
+    const position = read(data, "bannerTextPosition")?.toLowerCase();
+    return {
+      ...PLAIN,
+      type: "bannerOverlay",
+      textPosition: BANNER_TEXT_POSITIONS.includes(position) ? position : "bottom",
+    };
+  }
+  return { ...PLAIN };
 }
 
 const ISO_TIME =
@@ -237,20 +245,20 @@ export function progressText(value, max) {
   return `${cells} ${Math.round(ratio * 100)}%`;
 }
 
-/** `timerLabel` with `{time}` replaced by the end's local clock time, or null without a label. */
-export function timerText(label, endsAt) {
-  const text = typeof label === "string" ? label.trim() : "";
-  if (!text) return null;
+/** `⏱ HH:mm`: the end's local clock time. */
+export function timerText(endsAt) {
   const end = new Date(endsAt);
   const two = (n) => String(n).padStart(2, "0");
-  return text.replace(/\{time\}/g, `${two(end.getHours())}:${two(end.getMinutes())}`);
+  return `⏱ ${two(end.getHours())}:${two(end.getMinutes())}`;
 }
 
 /** The body plus the style's text line, for platforms that can't draw the style (iOS). */
-export function styledBody(text, style, data) {
+export function styledBody(text, style) {
   let extra = null;
-  if (style.type === "progress") extra = progressText(style.progressValue, style.progressMax);
-  if (style.type === "timer") extra = timerText(data?.timerLabel, style.endsAt);
+  if (style.type === "progress" && style.progressDirection !== "indeterminate") {
+    extra = progressText(style.progressValue, style.progressMax);
+  }
+  if (style.type === "timer") extra = timerText(style.endsAt);
   if (!extra) return text;
   return text ? `${text}\n${extra}` : extra;
 }

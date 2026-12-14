@@ -9,7 +9,13 @@ abstract final class PushPayload {
   /// At most this many carousel images are used.
   static const int maxCarouselImages = 5;
 
-  static const int _defaultCarouselIntervalMs = 3000;
+  static const Set<String> _progressDirections = {
+    'increment',
+    'decrement',
+    'static',
+    'indeterminate',
+  };
+  static const Set<String> _bannerTextPositions = {'top', 'center', 'bottom'};
   static const Set<String> _buttonTypes = {'deeplink', 'url', 'dismiss', 'custom'};
   static final RegExp _number = RegExp(r'^-?\d+(\.\d+)?$');
   static final RegExp _digits = RegExp(r'^\d+$');
@@ -79,13 +85,6 @@ abstract final class PushPayload {
     return urls;
   }
 
-  static int _carouselInterval(Map<String, String>? data) {
-    final raw = _carousel(data)?['intervalMs'];
-    final interval = raw == null ? null : _numberOrNull('$raw'.trim());
-    final ms = interval ?? _defaultCarouselIntervalMs;
-    return ms.clamp(1000, 10000).toInt();
-  }
-
   static Map<String, dynamic>? _carousel(Map<String, String>? data) {
     final raw = read(data, 'carousel');
     if (raw == null) return null;
@@ -97,51 +96,54 @@ abstract final class PushPayload {
     }
   }
 
-  /// The push's style; a style whose fields are missing or unusable is [PushStyleType.plain].
+  /// The push's style, from OptiKPI's fields: `notification_type` (timer, progress_bar) wins over
+  /// the picture styles, and a carousel wins over a banner overlay. A style whose fields are
+  /// missing or unusable is [PushStyleType.plain].
   static PushStyle style(Map<String, String>? data) {
-    final images = carouselImages(data);
-    // OptiKPI's sender names timer and progress pushes in `notification_type`; `style` covers
-    // the rest (and older test pushes).
-    final type =
-        _styleType(read(data, 'notification_type')) ??
-        _styleType(read(data, 'style')) ??
-        (images.length >= 2 ? PushStyleType.carousel : PushStyleType.plain);
-
-    switch (type) {
-      case PushStyleType.timer:
-        final endsAt = timerEnd(read(data, 'timer_end_at') ?? read(data, 'timerEndsAt'));
-        if (endsAt == null) break;
-        final dismiss = read(data, 'dismiss_on_expire')?.toLowerCase();
+    switch (read(data, 'notification_type')?.toLowerCase()) {
+      case 'timer':
+        final endsAt = timerEnd(read(data, 'timer_end_at'));
+        if (endsAt == null) return PushStyle.plain;
         return PushStyle._(
-          type,
+          PushStyleType.timer,
           endsAt: endsAt,
-          dismissOnExpire: dismiss != 'false' && dismiss != '0',
+          dismissOnExpire: _flag(read(data, 'dismiss_on_expire'), fallback: true),
         );
-      case PushStyleType.progress:
-        final value = _numberOrNull(read(data, 'progress_current') ?? read(data, 'progressValue'));
-        final rawMax = read(data, 'progress_max') ?? read(data, 'progressMax');
-        final max = rawMax == null ? 100.0 : _numberOrNull(rawMax);
-        if (value == null || max == null || max <= 0) break;
-        return PushStyle._(type, progressValue: value.clamp(0, max).toDouble(), progressMax: max);
-      case PushStyleType.carousel:
-        if (images.length < 2) break;
-        return PushStyle._(type, images: images, intervalMs: _carouselInterval(data));
-      case PushStyleType.bannerOverlay:
-        if (bannerUrl(data) == null) break;
-        return PushStyle._(type);
-      case PushStyleType.plain:
-        break;
+      case 'progress_bar':
+        final max = (_numberOrNull(read(data, 'progress_max')) ?? 100.0).clamp(1, double.infinity);
+        final value = (_numberOrNull(read(data, 'progress_current')) ?? 0).clamp(0, max);
+        final direction = read(data, 'progress_direction')?.toLowerCase();
+        return PushStyle._(
+          PushStyleType.progress,
+          progressValue: value.toDouble(),
+          progressMax: max.toDouble(),
+          progressDirection: _progressDirections.contains(direction) ? direction : 'static',
+        );
+    }
+    final images = carouselImages(data);
+    if (images.length >= 2) {
+      final transition = _carousel(data)?['transition'];
+      return PushStyle._(
+        PushStyleType.carousel,
+        images: images,
+        autoRotate: transition is String && transition.trim().toLowerCase() == 'auto',
+      );
+    }
+    if (_flag(read(data, 'bannerTextOverlay'), fallback: false) && bannerUrl(data) != null) {
+      final position = read(data, 'bannerTextPosition')?.toLowerCase();
+      return PushStyle._(
+        PushStyleType.bannerOverlay,
+        textPosition: _bannerTextPositions.contains(position) ? position : 'bottom',
+      );
     }
     return PushStyle.plain;
   }
 
-  static PushStyleType? _styleType(String? requested) => switch (requested?.toLowerCase()) {
-    'timer' => PushStyleType.timer,
-    'progress' || 'progress_bar' => PushStyleType.progress,
-    'carousel' => PushStyleType.carousel,
-    'banneroverlay' => PushStyleType.bannerOverlay,
-    _ => null,
-  };
+  /// `true`, `1` or `yes` (any case); missing is [fallback].
+  static bool _flag(String? value, {required bool fallback}) {
+    if (value == null) return fallback;
+    return const {'true', '1', 'yes'}.contains(value.toLowerCase());
+  }
 
   static final RegExp _isoTime = RegExp(
     r'^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|z|([+-])(\d{2}):?(\d{2}))$',
@@ -184,21 +186,21 @@ abstract final class PushPayload {
     return '$cells ${(ratio * 100).round()}%';
   }
 
-  /// `timerLabel` with `{time}` replaced by the end's local clock time (`HH:mm`), or null when
-  /// there's no label.
-  static String? timerText(String? label, int endsAt) {
-    final text = label?.trim() ?? '';
-    if (text.isEmpty) return null;
+  /// `⏱ HH:mm`: the end's local clock time.
+  static String timerText(int endsAt) {
     final end = DateTime.fromMillisecondsSinceEpoch(endsAt);
     String two(int n) => n.toString().padLeft(2, '0');
-    return text.replaceAll('{time}', '${two(end.hour)}:${two(end.minute)}');
+    return '⏱ ${two(end.hour)}:${two(end.minute)}';
   }
 
   /// The body plus the style's text line, for platforms that can't draw the style (iOS).
-  static String? styledBody(String? body, PushStyle style, Map<String, String>? data) {
+  static String? styledBody(String? body, PushStyle style) {
     final extra = switch (style.type) {
-      PushStyleType.progress => progressText(style.progressValue!, style.progressMax!),
-      PushStyleType.timer => timerText(data?['timerLabel'], style.endsAt!),
+      PushStyleType.progress when style.progressDirection != 'indeterminate' => progressText(
+        style.progressValue!,
+        style.progressMax!,
+      ),
+      PushStyleType.timer => timerText(style.endsAt!),
       _ => null,
     };
     if (extra == null) return body;
@@ -377,11 +379,13 @@ final class PushStyle {
   const PushStyle._(
     this.type, {
     this.endsAt,
+    this.dismissOnExpire,
     this.progressValue,
     this.progressMax,
+    this.progressDirection,
     this.images = const [],
-    this.intervalMs,
-    this.dismissOnExpire = true,
+    this.autoRotate,
+    this.textPosition,
   });
 
   static const PushStyle plain = PushStyle._(PushStyleType.plain);
@@ -391,21 +395,26 @@ final class PushStyle {
   /// [PushStyleType.timer]: the end, in epoch milliseconds.
   final int? endsAt;
 
+  /// [PushStyleType.timer]: remove the notification at the end (`dismiss_on_expire`).
+  final bool? dismissOnExpire;
+
   /// [PushStyleType.progress]: the value, already within 0…[progressMax].
   final double? progressValue;
 
-  /// [PushStyleType.progress]: above 0.
+  /// [PushStyleType.progress]: at least 1.
   final double? progressMax;
+
+  /// [PushStyleType.progress]: increment, decrement, static or indeterminate.
+  final String? progressDirection;
 
   /// [PushStyleType.carousel]: 2 to [PushPayload.maxCarouselImages] http(s) images.
   final List<String> images;
 
-  /// [PushStyleType.carousel]: time per image, 1000…10000 ms.
-  final int? intervalMs;
+  /// [PushStyleType.carousel]: `transition` is `auto`.
+  final bool? autoRotate;
 
-  /// [PushStyleType.timer]: remove the notification at the end (`dismiss_on_expire`, default
-  /// true).
-  final bool dismissOnExpire;
+  /// [PushStyleType.bannerOverlay]: top, center or bottom.
+  final String? textPosition;
 
   /// The contract's name for [type], as `contract/fixtures` writes it.
   String get name => type.name;

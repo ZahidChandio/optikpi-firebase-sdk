@@ -7,9 +7,9 @@ SDKs. Built on React Native Firebase messaging and Notifee.
 
 - Draws OptiKPI pushes in the foreground and data-only pushes in the background: title, body,
   picture, banner and up to 3 action buttons (Android).
-- Push styles: timer (Android: live countdown,
+- Push styles, from the fields OptiKPI's push composer sends: timer (Android: live countdown,
   removed at the end), progress (Android: progress bar), carousel and banner overlay (the
-  banner). On iOS the timer label and a text progress bar go under the body.
+  banner). On iOS the timer's end time and a text progress bar go under the body.
 - Routes taps and buttons (`appLinks`, `customActionRoutes`, `onOpen`), also the tap that
   launched the app, and taps on pushes the OS drew.
 - Reports impression and click once per push, keeps failed reports and sends them again.

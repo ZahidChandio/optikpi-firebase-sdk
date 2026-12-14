@@ -42,11 +42,17 @@ test("a plain push: channel, icon, text style and the data for the tap", () => {
 
 test("no text, or a timer that has ended: not shown", () => {
   assert.equal(build({}, { title: null, body: null }), null);
-  assert.equal(build({ style: "timer", timerEndsAt: String(now - 1) }), null);
+  assert.equal(build({ notification_type: "timer", timer_end_at: String(now - 1) }), null);
+});
+
+test("a timer push kept after its end is still shown, without a timeout", () => {
+  const n = build({ notification_type: "timer", timer_end_at: String(now - 1), dismiss_on_expire: "false" });
+  assert.equal(n.android.showChronometer, true);
+  assert.equal(n.android.timeoutAfter, undefined);
 });
 
 test("a timer push counts down and is removed at its end", () => {
-  const n = build({ style: "timer", timerEndsAt: "1767225600000" });
+  const n = build({ notification_type: "timer", timer_end_at: "1767225600000" });
   assert.equal(n.android.timestamp, 1767225600000);
   assert.equal(n.android.showChronometer, true);
   assert.equal(n.android.chronometerDirection, "down");
@@ -54,9 +60,15 @@ test("a timer push counts down and is removed at its end", () => {
 });
 
 test("a progress push shows a bar on Android and a text bar on iOS", () => {
-  const data = { style: "progress", progressValue: "3", progressMax: "4" };
+  const data = { notification_type: "progress_bar", progress_current: "3", progress_max: "4" };
   assert.deepEqual(build(data).android.progress, { max: PROGRESS_SCALE, current: 750 });
   assert.equal(build(data, { platform: "ios" }).body, "Body\n▰▰▰▰▰▰▰▰▱▱ 75%");
+});
+
+test("an indeterminate progress push shows a moving bar and no text bar", () => {
+  const data = { notification_type: "progress_bar", progress_direction: "indeterminate" };
+  assert.deepEqual(build(data).android.progress, { indeterminate: true });
+  assert.equal(build(data, { platform: "ios" }).body, "Body");
 });
 
 test("banner and picture", () => {

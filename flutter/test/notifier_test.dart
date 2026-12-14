@@ -39,7 +39,7 @@ void main() {
   });
 
   test('a timer push counts down and is removed at its end', () {
-    final details = android({'style': 'timer', 'timerEndsAt': '1767225600000'});
+    final details = android({'notification_type': 'timer', 'timer_end_at': '1767225600000'});
     expect(details.when, 1767225600000);
     expect(details.usesChronometer, isTrue);
     expect(details.chronometerCountDown, isTrue);
@@ -86,10 +86,24 @@ void main() {
   });
 
   test('a progress push shows a bar', () {
-    final details = android({'style': 'progress', 'progressValue': '3', 'progressMax': '4'});
+    final details = android({
+      'notification_type': 'progress_bar',
+      'progress_current': '3',
+      'progress_max': '4',
+    });
     expect(details.showProgress, isTrue);
+    expect(details.indeterminate, isFalse);
     expect(details.maxProgress, PushNotifier.progressScale);
     expect(details.progress, 750);
+  });
+
+  test('an indeterminate progress push shows a moving bar', () {
+    final details = android({
+      'notification_type': 'progress_bar',
+      'progress_direction': 'indeterminate',
+    });
+    expect(details.showProgress, isTrue);
+    expect(details.indeterminate, isTrue);
   });
 
   test('buttons: a dismiss button stays in the background', () {
@@ -126,17 +140,14 @@ void main() {
   });
 
   test('styledBody adds the style text for platforms without the style', () {
-    final progress = {'style': 'progress', 'progressValue': '60'};
+    final progress = {'notification_type': 'progress_bar', 'progress_current': '60'};
+    expect(PushPayload.styledBody('Body', PushPayload.style(progress)), 'Body\n▰▰▰▰▰▰▱▱▱▱ 60%');
+    final spinner = {'notification_type': 'progress_bar', 'progress_direction': 'indeterminate'};
+    expect(PushPayload.styledBody('Body', PushPayload.style(spinner)), 'Body');
+    final timer = {'notification_type': 'timer', 'timer_end_at': '1767225600000'};
     expect(
-      PushPayload.styledBody('Body', PushPayload.style(progress), progress),
-      'Body\n▰▰▰▰▰▰▱▱▱▱ 60%',
-    );
-    final timer = {'style': 'timer', 'timerEndsAt': '1767225600000'};
-    expect(PushPayload.styledBody('Body', PushPayload.style(timer), timer), 'Body');
-    final labelled = {...timer, 'timerLabel': 'Ends at {time}'};
-    expect(
-      PushPayload.styledBody(null, PushPayload.style(labelled), labelled),
-      matches(RegExp(r'^Ends at \d\d:\d\d$')),
+      PushPayload.styledBody(null, PushPayload.style(timer)),
+      matches(RegExp(r'^⏱ \d\d:\d\d$')),
     );
   });
 

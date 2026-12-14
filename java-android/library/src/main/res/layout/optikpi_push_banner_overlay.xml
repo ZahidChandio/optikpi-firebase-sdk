@@ -18,10 +18,12 @@
     android:importantForAccessibility="no"
     android:src="@drawable/optikpi_push_overlay_scrim" />
 
+  <!-- Gravity is set from bannerTextPosition (top, center or bottom). -->
   <LinearLayout
+    android:id="@+id/optikpi_push_overlay_text"
     android:layout_width="match_parent"
-    android:layout_height="wrap_content"
-    android:layout_gravity="bottom"
+    android:layout_height="match_parent"
+    android:gravity="bottom"
     android:orientation="vertical"
     android:padding="12dp">
 

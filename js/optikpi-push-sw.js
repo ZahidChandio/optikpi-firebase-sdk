@@ -227,20 +227,25 @@
 
   // ---------- Push styles (contract/push-payload.md, "Push styles") ----------
 
-  const STYLES = {
-    timer: "timer",
-    progress: "progress",
-    progress_bar: "progress",
-    carousel: "carousel",
-    banneroverlay: "bannerOverlay",
-  };
   const MAX_CAROUSEL_IMAGES = 5;
-  const DEFAULT_CAROUSEL_INTERVAL_MS = 3000;
+  const PROGRESS_DIRECTIONS = ["increment", "decrement", "static", "indeterminate"];
+  const BANNER_TEXT_POSITIONS = ["top", "center", "bottom"];
 
   function readNumber(value) {
     const text = value == null ? "" : String(value).trim();
     if (!/^-?\d+(\.\d+)?$/.test(text)) return null;
     return Number(text);
+  }
+
+  /** `true`, `1` or `yes` (any case); missing or empty is `fallback`. */
+  function readFlag(value, fallback) {
+    const text = value == null ? "" : String(value).trim().toLowerCase();
+    if (!text) return fallback;
+    return text === "true" || text === "1" || text === "yes";
+  }
+
+  function readLower(value) {
+    return value == null ? "" : String(value).trim().toLowerCase();
   }
 
   const ISO_TIME =
@@ -276,70 +281,65 @@
     return utc.getTime() - offsetMinutes * 60000;
   }
 
-  /** The first of `keys` with a value that isn't blank. */
-  function firstValue(data, ...keys) {
-    for (const key of keys) {
-      if (data?.[key] != null && String(data[key]).trim() !== "") return data[key];
-    }
-    return null;
-  }
-
   function readCarousel(data) {
     try {
       const carousel = JSON.parse(data?.carousel || "{}");
       const images = Array.isArray(carousel.images)
         ? carousel.images.filter(isWebImageUrl).map((url) => url.trim()).slice(0, MAX_CAROUSEL_IMAGES)
         : [];
-      const interval = readNumber(carousel.intervalMs);
-      return {
-        images,
-        intervalMs: Math.min(10000, Math.max(1000, interval ?? DEFAULT_CAROUSEL_INTERVAL_MS)),
-      };
+      return { images, autoRotate: readLower(carousel.transition) === "auto" };
     } catch {
-      return { images: [], intervalMs: DEFAULT_CAROUSEL_INTERVAL_MS };
+      return { images: [], autoRotate: false };
     }
   }
 
   /**
-   * The push's style, with what it needs. A style whose fields are missing or unusable is a
-   * plain push.
+   * The push's style, from OptiKPI's fields. `notification_type` (timer, progress_bar) wins over
+   * the picture styles; a carousel wins over a banner overlay. A style whose fields are missing or
+   * unusable is a plain push.
    */
   function readPushStyle(data) {
     const style = {
       type: "plain",
       endsAt: null,
-      dismissOnExpire: true,
+      dismissOnExpire: null,
       progressValue: null,
       progressMax: null,
+      progressDirection: null,
       images: [],
-      intervalMs: null,
+      autoRotate: null,
+      textPosition: null,
     };
+    const notificationType = readLower(data?.notification_type);
+    if (notificationType === "timer") {
+      const endsAt = readTimerEnd(data?.timer_end_at);
+      if (endsAt == null) return style;
+      return { ...style, type: "timer", endsAt, dismissOnExpire: readFlag(data?.dismiss_on_expire, true) };
+    }
+    if (notificationType === "progress_bar") {
+      const max = Math.max(1, readNumber(data?.progress_max) ?? 100);
+      const value = Math.min(max, Math.max(0, readNumber(data?.progress_current) ?? 0));
+      const direction = readLower(data?.progress_direction);
+      return {
+        ...style,
+        type: "progress",
+        progressValue: value,
+        progressMax: max,
+        progressDirection: PROGRESS_DIRECTIONS.includes(direction) ? direction : "static",
+      };
+    }
     const carousel = readCarousel(data);
-    const styleType = (value) => STYLES[String(value ?? "").trim().toLowerCase()];
-    const type =
-      styleType(data?.notification_type) ??
-      styleType(data?.style) ??
-      (carousel.images.length >= 2 ? "carousel" : "plain");
-
-    if (type === "timer") {
-      const endsAt = readTimerEnd(firstValue(data, "timer_end_at", "timerEndsAt"));
-      const dismiss = String(data?.dismiss_on_expire ?? "").trim().toLowerCase();
-      if (endsAt != null) {
-        return { ...style, type, endsAt, dismissOnExpire: dismiss !== "false" && dismiss !== "0" };
-      }
-    } else if (type === "progress") {
-      const value = readNumber(firstValue(data, "progress_current", "progressValue"));
-      const rawMax = firstValue(data, "progress_max", "progressMax");
-      const max = rawMax == null ? 100 : readNumber(rawMax);
-      if (value != null && max != null && max > 0) {
-        return { ...style, type, progressValue: Math.min(max, Math.max(0, value)), progressMax: max };
-      }
-    } else if (type === "carousel") {
-      if (carousel.images.length >= 2) {
-        return { ...style, type, images: carousel.images, intervalMs: carousel.intervalMs };
-      }
-    } else if (type === "bannerOverlay") {
-      if (isWebImageUrl(data?.bannerImageUrl) || carousel.images.length > 0) return { ...style, type };
+    if (carousel.images.length >= 2) {
+      return { ...style, type: "carousel", images: carousel.images, autoRotate: carousel.autoRotate };
+    }
+    const hasBanner = isWebImageUrl(data?.bannerImageUrl) || carousel.images.length > 0;
+    if (readFlag(data?.bannerTextOverlay, false) && hasBanner) {
+      const position = readLower(data?.bannerTextPosition);
+      return {
+        ...style,
+        type: "bannerOverlay",
+        textPosition: BANNER_TEXT_POSITIONS.includes(position) ? position : "bottom",
+      };
     }
     return style;
   }
@@ -351,19 +351,18 @@
     return `${"▰".repeat(filled)}${"▱".repeat(10 - filled)} ${Math.round(ratio * 100)}%`;
   }
 
-  /** `timerLabel` with `{time}` as the end's local clock time, or null without a label. */
-  function timerText(label, endsAt) {
-    const text = label == null ? "" : String(label).trim();
-    if (!text) return null;
-    const time = new Date(endsAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    return text.replace(/\{time\}/g, time);
+  /** `⏱ 18:30`: the end's local clock time. */
+  function timerText(endsAt) {
+    return `⏱ ${new Date(endsAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
   }
 
   /** The body plus the style's text line, where it has one. */
-  function styledBody(body, style, data) {
+  function styledBody(body, style) {
     let extra = null;
-    if (style.type === "progress") extra = progressText(style.progressValue, style.progressMax);
-    if (style.type === "timer") extra = timerText(data?.timerLabel, style.endsAt);
+    if (style.type === "progress" && style.progressDirection !== "indeterminate") {
+      extra = progressText(style.progressValue, style.progressMax);
+    }
+    if (style.type === "timer") extra = timerText(style.endsAt);
     if (!extra) return body;
     return body ? `${body}\n${extra}` : extra;
   }
@@ -587,7 +586,7 @@
     const trackingId = isTest ? null : getTrackingIdFromPayload(payload);
     const style = readPushStyle(payload.data);
     // An offer that has already ended isn't shown, and isn't an impression.
-    if (style.type === "timer" && style.endsAt <= Date.now()) {
+    if (style.type === "timer" && style.dismissOnExpire && style.endsAt <= Date.now()) {
       debugLog("timer push arrived after its end; not shown", trackingId);
       return Promise.resolve();
     }
@@ -598,7 +597,7 @@
       .showNotification(payload.notification?.title || payload.data?.title || "", {
         // Every open tab forwards a foreground push here: one tag keeps it one notification.
         tag: payload.messageId || trackingId || (isTest ? "optikpi-test" : undefined),
-        body: styledBody(payload.notification?.body || payload.data?.body || "", style, payload.data),
+        body: styledBody(payload.notification?.body || payload.data?.body || "", style),
         timestamp: style.type === "timer" ? style.endsAt : undefined,
         // OptiKPI's single push picture is an icon; `bannerImageUrl` is the large banner image.
         icon:

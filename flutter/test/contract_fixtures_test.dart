@@ -82,12 +82,13 @@ void main() {
       final got = {
         'type': style.name,
         'endsAt': style.endsAt,
+        'dismissOnExpire': style.dismissOnExpire,
         'progressValue': style.progressValue,
         'progressMax': style.progressMax,
+        'progressDirection': style.progressDirection,
         'images': style.images,
-        'intervalMs': style.intervalMs,
-        if ((c['expected'] as Map).containsKey('dismissOnExpire'))
-          'dismissOnExpire': style.dismissOnExpire,
+        'autoRotate': style.autoRotate,
+        'textPosition': style.textPosition,
       };
       expect(got, c['expected'], reason: c['name'] as String);
     }

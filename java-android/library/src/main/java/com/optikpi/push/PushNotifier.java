@@ -13,6 +13,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.service.notification.StatusBarNotification;
 import android.util.Log;
+import android.view.Gravity;
 import android.widget.RemoteViews;
 
 import androidx.annotation.NonNull;
@@ -91,7 +92,7 @@ final class PushNotifier {
     PushPayload.Style style = PushPayload.style(data);
     long now = System.currentTimeMillis();
     // An offer that has already ended isn't shown, and isn't an impression.
-    if (style.type.equals(PushPayload.Style.TIMER) && style.endsAt <= now) {
+    if (style.type.equals(PushPayload.Style.TIMER) && style.dismissOnExpire && style.endsAt <= now) {
       OptikpiPush.debug("timer push arrived after its end; not shown");
       return false;
     }
@@ -150,13 +151,15 @@ final class PushNotifier {
     if (isCarousel && slides.size() >= 2) {
       // The images flip in the expanded notification; collapsed, it stays a plain push.
       builder.setStyle(new NotificationCompat.DecoratedCustomViewStyle())
-          .setCustomBigContentView(carouselView(context, fitBudget(slides), style.intervalMs));
+          .setCustomBigContentView(carouselView(context, fitBudget(slides)));
     } else if (isCarousel && slides.size() == 1) {
       builder.setStyle(new NotificationCompat.BigPictureStyle().bigPicture(slides.get(0)).setSummaryText(body));
     } else if (banner != null && style.type.equals(PushPayload.Style.BANNER_OVERLAY)) {
       builder.setStyle(new NotificationCompat.DecoratedCustomViewStyle())
           // A custom view travels to the system with its pixels: kept within the same budget.
-          .setCustomBigContentView(overlayView(context, fitBudget(Collections.singletonList(banner)).get(0), title, body));
+          .setCustomBigContentView(overlayView(
+              context, fitBudget(Collections.singletonList(banner)).get(0), title, body,
+              style.textPosition));
     } else if (banner != null) {
       builder.setStyle(new NotificationCompat.BigPictureStyle().bigPicture(banner).setSummaryText(body));
     }
@@ -173,7 +176,10 @@ final class PushNotifier {
     return true;
   }
 
-  /** Timer: a countdown in the header, removed at the end. Progress: a progress bar. */
+  /**
+   * Timer: a countdown in the header, removed at the end unless {@code dismiss_on_expire} is false.
+   * Progress: a progress bar.
+   */
   private static void applyStyle(NotificationCompat.Builder builder, PushPayload.Style style, long now) {
     if (style.type.equals(PushPayload.Style.TIMER)) {
       builder.setWhen(style.endsAt)
@@ -181,6 +187,8 @@ final class PushNotifier {
           .setUsesChronometer(true)
           .setChronometerCountDown(true);
       if (style.dismissOnExpire) builder.setTimeoutAfter(style.endsAt - now);
+    } else if ("indeterminate".equals(style.progressDirection)) {
+      builder.setProgress(0, 0, true);
     } else if (style.type.equals(PushPayload.Style.PROGRESS)) {
       // setProgress takes whole numbers: scale, so 2.5 of 4 still draws as 62.5%.
       builder.setProgress(PROGRESS_SCALE,
@@ -188,7 +196,7 @@ final class PushNotifier {
     }
   }
 
-  private static RemoteViews carouselView(Context context, List<Bitmap> slides, int intervalMs) {
+  private static RemoteViews carouselView(Context context, List<Bitmap> slides) {
     RemoteViews view = new RemoteViews(context.getPackageName(), R.layout.optikpi_push_carousel);
     view.removeAllViews(R.id.optikpi_push_carousel_flipper);
     for (Bitmap slide : slides) {
@@ -196,13 +204,16 @@ final class PushNotifier {
       item.setImageViewBitmap(R.id.optikpi_push_carousel_image, slide);
       view.addView(R.id.optikpi_push_carousel_flipper, item);
     }
-    view.setInt(R.id.optikpi_push_carousel_flipper, "setFlipInterval", intervalMs);
     return view;
   }
 
   private static RemoteViews overlayView(
-      Context context, Bitmap banner, @Nullable String title, @Nullable String body) {
+      Context context, Bitmap banner, @Nullable String title, @Nullable String body,
+      @Nullable String textPosition) {
     RemoteViews view = new RemoteViews(context.getPackageName(), R.layout.optikpi_push_banner_overlay);
+    int gravity = "top".equals(textPosition) ? Gravity.TOP
+        : "center".equals(textPosition) ? Gravity.CENTER_VERTICAL : Gravity.BOTTOM;
+    view.setInt(R.id.optikpi_push_overlay_text, "setGravity", gravity);
     view.setImageViewBitmap(R.id.optikpi_push_overlay_image, banner);
     view.setTextViewText(R.id.optikpi_push_overlay_title, title == null ? "" : title);
     view.setTextViewText(R.id.optikpi_push_overlay_body, body == null ? "" : body);

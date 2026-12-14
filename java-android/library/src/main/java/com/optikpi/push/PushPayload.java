@@ -111,7 +111,6 @@ public final class PushPayload {
 
   /** At most this many carousel images are drawn. */
   public static final int MAX_CAROUSEL_IMAGES = 5;
-  private static final int DEFAULT_CAROUSEL_INTERVAL_MS = 3000;
 
   /** How a push is drawn (contract/push-payload.md, "Push styles"). */
   public static final class Style {
@@ -125,81 +124,90 @@ public final class PushPayload {
     @NonNull public final String type;
     /** {@link #TIMER}: the end, in epoch milliseconds; else 0. */
     public final long endsAt;
+    /** {@link #TIMER}: remove the notification at the end ({@code dismiss_on_expire}). */
+    public final boolean dismissOnExpire;
     /** {@link #PROGRESS}: the value, already within 0…{@link #progressMax}. */
     public final double progressValue;
-    /** {@link #PROGRESS}: above 0; else 0. */
+    /** {@link #PROGRESS}: at least 1; else 0. */
     public final double progressMax;
+    /** {@link #PROGRESS}: increment, decrement, static or indeterminate; else null. */
+    @Nullable public final String progressDirection;
     /** {@link #CAROUSEL}: 2 to {@link #MAX_CAROUSEL_IMAGES} http(s) images; else empty. */
     @NonNull public final List<String> images;
-    /** {@link #CAROUSEL}: time per image, 1000…10000 ms; else 0. */
-    public final int intervalMs;
-    /** {@link #TIMER}: remove the notification at the end (`dismiss_on_expire`, default true). */
-    public final boolean dismissOnExpire;
+    /** {@link #CAROUSEL}: {@code transition} is {@code auto}. */
+    public final boolean autoRotate;
+    /** {@link #BANNER_OVERLAY}: top, center or bottom; else null. */
+    @Nullable public final String textPosition;
 
-    private Style(String type, long endsAt, double progressValue, double progressMax,
-        List<String> images, int intervalMs, boolean dismissOnExpire) {
+    private Style(String type, long endsAt, boolean dismissOnExpire, double progressValue,
+        double progressMax, @Nullable String progressDirection, List<String> images,
+        boolean autoRotate, @Nullable String textPosition) {
       this.type = type;
       this.endsAt = endsAt;
+      this.dismissOnExpire = dismissOnExpire;
       this.progressValue = progressValue;
       this.progressMax = progressMax;
+      this.progressDirection = progressDirection;
       this.images = Collections.unmodifiableList(images);
-      this.intervalMs = intervalMs;
-      this.dismissOnExpire = dismissOnExpire;
+      this.autoRotate = autoRotate;
+      this.textPosition = textPosition;
     }
 
-    static final Style PLAIN_STYLE = new Style(PLAIN, 0, 0, 0, new ArrayList<>(), 0, true);
+    static final Style PLAIN_STYLE =
+        new Style(PLAIN, 0, false, 0, 0, null, new ArrayList<>(), false, null);
   }
 
-  /** The push's style; a style whose fields are missing or unusable is {@link Style#PLAIN}. */
+  private static final List<String> PROGRESS_DIRECTIONS =
+      java.util.Arrays.asList("increment", "decrement", "static", "indeterminate");
+  private static final List<String> BANNER_TEXT_POSITIONS =
+      java.util.Arrays.asList("top", "center", "bottom");
+
+  /**
+   * The push's style, from OptiKPI's fields: {@code notification_type} (timer, progress_bar) wins
+   * over the picture styles, and a carousel wins over a banner overlay. A style whose fields are
+   * missing or unusable is {@link Style#PLAIN}.
+   */
   @NonNull
   public static Style style(@Nullable Map<String, String> data) {
+    String notificationType = lower(read(data, "notification_type"));
+    if (notificationType.equals("timer")) {
+      Long endsAt = timerEnd(read(data, "timer_end_at"));
+      if (endsAt == null) return Style.PLAIN_STYLE;
+      return new Style(Style.TIMER, endsAt,
+          flag(read(data, "dismiss_on_expire"), true), 0, 0, null, new ArrayList<>(), false, null);
+    }
+    if (notificationType.equals("progress_bar")) {
+      Double rawMax = number(read(data, "progress_max"));
+      double max = Math.max(1, rawMax == null ? 100 : rawMax);
+      Double rawValue = number(read(data, "progress_current"));
+      double value = Math.min(max, Math.max(0, rawValue == null ? 0 : rawValue));
+      String direction = lower(read(data, "progress_direction"));
+      return new Style(Style.PROGRESS, 0, false, value, max,
+          PROGRESS_DIRECTIONS.contains(direction) ? direction : "static",
+          new ArrayList<>(), false, null);
+    }
     List<String> images = carouselImages(data);
-    // OptiKPI's sender names timer and progress pushes in `notification_type`; `style` covers the
-    // rest (and older test pushes).
-    String type = styleType(read(data, "notification_type"));
-    if (type == null) type = styleType(read(data, "style"));
-    if (type == null) type = images.size() >= 2 ? Style.CAROUSEL : Style.PLAIN;
-
-    switch (type) {
-      case Style.TIMER: {
-        Long endsAt = timerEnd(first(read(data, "timer_end_at"), read(data, "timerEndsAt")));
-        if (endsAt == null) break;
-        String dismiss = read(data, "dismiss_on_expire");
-        boolean dismissOnExpire = dismiss == null
-            || !(dismiss.equalsIgnoreCase("false") || dismiss.equals("0"));
-        return new Style(type, endsAt, 0, 0, new ArrayList<>(), 0, dismissOnExpire);
-      }
-      case Style.PROGRESS: {
-        Double value = number(first(read(data, "progress_current"), read(data, "progressValue")));
-        String rawMax = first(read(data, "progress_max"), read(data, "progressMax"));
-        Double max = rawMax == null ? Double.valueOf(100) : number(rawMax);
-        if (value == null || max == null || max <= 0) break;
-        double clamped = Math.min(max, Math.max(0, value));
-        return new Style(type, 0, clamped, max, new ArrayList<>(), 0, true);
-      }
-      case Style.CAROUSEL:
-        if (images.size() < 2) break;
-        return new Style(type, 0, 0, 0, images, carouselInterval(data), true);
-      case Style.BANNER_OVERLAY:
-        if (bannerUrl(data) == null) break;
-        return new Style(type, 0, 0, 0, new ArrayList<>(), 0, true);
-      default:
-        break;
+    if (images.size() >= 2) {
+      return new Style(Style.CAROUSEL, 0, false, 0, 0, null, images, isAutoCarousel(data), null);
+    }
+    if (flag(read(data, "bannerTextOverlay"), false) && bannerUrl(data) != null) {
+      String position = lower(read(data, "bannerTextPosition"));
+      return new Style(Style.BANNER_OVERLAY, 0, false, 0, 0, null, new ArrayList<>(), false,
+          BANNER_TEXT_POSITIONS.contains(position) ? position : "bottom");
     }
     return Style.PLAIN_STYLE;
   }
 
-  @Nullable
-  private static String styleType(@Nullable String requested) {
-    if (requested == null) return null;
-    switch (requested.toLowerCase(Locale.ROOT)) {
-      case "timer": return Style.TIMER;
-      case "progress":
-      case "progress_bar": return Style.PROGRESS;
-      case "carousel": return Style.CAROUSEL;
-      case "banneroverlay": return Style.BANNER_OVERLAY;
-      default: return null;
-    }
+  @NonNull
+  private static String lower(@Nullable String value) {
+    return value == null ? "" : value.toLowerCase(java.util.Locale.ROOT);
+  }
+
+  /** {@code true}, {@code 1} or {@code yes} (any case); missing is {@code fallback}. */
+  private static boolean flag(@Nullable String value, boolean fallback) {
+    if (value == null) return fallback;
+    String text = lower(value);
+    return text.equals("true") || text.equals("1") || text.equals("yes");
   }
 
   private static final Pattern ISO_TIME = Pattern.compile(
@@ -292,14 +300,11 @@ public final class PushPayload {
     return urls;
   }
 
-  private static int carouselInterval(@Nullable Map<String, String> data) {
+  private static boolean isAutoCarousel(@Nullable Map<String, String> data) {
     try {
-      Object value = new JSONObject(read(data, "carousel")).opt("intervalMs");
-      Double interval = value == null ? null : number(String.valueOf(value).trim());
-      double ms = interval == null ? DEFAULT_CAROUSEL_INTERVAL_MS : interval;
-      return (int) Math.min(10_000, Math.max(1_000, ms));
+      return lower(new JSONObject(read(data, "carousel")).optString("transition").trim()).equals("auto");
     } catch (Exception e) {
-      return DEFAULT_CAROUSEL_INTERVAL_MS;
+      return false;
     }
   }
 

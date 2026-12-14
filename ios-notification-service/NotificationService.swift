@@ -33,14 +33,15 @@ class NotificationService: UNNotificationServiceExtension {
     self.content = content
 
     let data = OptikpiPushData(userInfo: content.userInfo)
-    let isEnded = data.timerEnd.map { $0 <= Date() } ?? false
+    let isEnded = data.dismissOnExpire && (data.timerEnd.map { $0 <= Date() } ?? false)
     if let line = data.styleLine {
       content.body = content.body.isEmpty ? line : "\(content.body)\n\(line)"
     }
 
     let group = DispatchGroup()
-    // A timer push that arrives after its end isn't an impression. (Hiding it needs Apple's
-    // notification filtering entitlement, so it's still shown.)
+    // A timer push that arrives after its end (and is removed at its end, `dismiss_on_expire`)
+    // isn't an impression. (Hiding it needs Apple's notification filtering entitlement, so it's
+    // still shown.)
     if !isEnded, let trackingId = data.trackingId {
       group.enter()
       Self.track(trackingId: trackingId, status: "impression") { group.leave() }
@@ -203,23 +204,12 @@ struct OptikpiPushData {
       .filter { Self.webUrl($0) != nil }
   }
 
-  /// The style OptiKPI asked for: `notification_type` (`timer`, `progress_bar`), else `style`.
-  private var style: String? {
-    for key in ["notification_type", "style"] {
-      switch read(key)?.lowercased() {
-      case "timer": return "timer"
-      case "progress", "progress_bar": return "progress"
-      case let other?: if key == "style" { return other }
-      case nil: continue
-      }
-    }
-    return nil
-  }
+  private var notificationType: String? { read("notification_type")?.lowercased() }
 
-  /// The end of a timer push: `timer_end_at`, else `timerEndsAt`.
+  /// `timer_end_at` on a timer push.
   var timerEnd: Date? {
-    guard style == "timer" else { return nil }
-    return Self.parseTimerEnd(read("timer_end_at") ?? read("timerEndsAt"))
+    guard notificationType == "timer" else { return nil }
+    return Self.parseTimerEnd(read("timer_end_at"))
   }
 
   /// Epoch seconds (fewer than 12 digits) or milliseconds (at most 13), or an ISO 8601 time with
@@ -262,19 +252,25 @@ struct OptikpiPushData {
     return date.addingTimeInterval(Double(millis) / 1000 - Double(offsetMinutes * 60))
   }
 
-  /// The line under the body: the timer label, or the progress text bar.
+  /// `dismiss_on_expire`: `true`, `1` or `yes`; missing is true.
+  var dismissOnExpire: Bool {
+    guard let value = read("dismiss_on_expire")?.lowercased() else { return true }
+    return ["true", "1", "yes"].contains(value)
+  }
+
+  /// The line under the body: `⏱` and the timer's end time, or the progress text bar.
   var styleLine: String? {
-    if let end = timerEnd, let label = read("timerLabel") {
+    if let end = timerEnd {
       let formatter = DateFormatter()
       formatter.timeStyle = .short
       formatter.dateStyle = .none
-      return label.replacingOccurrences(of: "{time}", with: formatter.string(from: end))
+      return "\u{23F1} \(formatter.string(from: end))"
     }
-    guard style == "progress",
-      let value = Self.number(read("progress_current") ?? read("progressValue"))
+    guard notificationType == "progress_bar",
+      read("progress_direction")?.lowercased() != "indeterminate"
     else { return nil }
-    let rawMax = read("progress_max") ?? read("progressMax")
-    guard let max = rawMax == nil ? 100 : Self.number(rawMax), max > 0 else { return nil }
+    let max = Swift.max(1, Self.number(read("progress_max")) ?? 100)
+    let value = Self.number(read("progress_current")) ?? 0
     return Self.progressText(value: Swift.min(max, Swift.max(0, value)), max: max)
   }
 

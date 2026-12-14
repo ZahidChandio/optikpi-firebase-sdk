@@ -24,7 +24,7 @@ public class ContractFixturesTest {
     return new JSONObject(new String(Files.readAllBytes(FIXTURES), StandardCharsets.UTF_8));
   }
 
-  private static Map<String, String> stringMap(JSONObject json) {
+  private static Map<String, String> stringMap(JSONObject json) throws Exception {
     Map<String, String> map = new HashMap<>();
     for (Iterator<String> keys = json.keys(); keys.hasNext(); ) {
       String key = keys.next();
@@ -33,7 +33,7 @@ public class ContractFixturesTest {
     return map;
   }
 
-  private static String expectedString(JSONObject testCase) {
+  private static String expectedString(JSONObject testCase) throws Exception {
     return testCase.isNull("expected") ? null : testCase.getString("expected");
   }
 
@@ -131,10 +131,10 @@ public class ContractFixturesTest {
       JSONArray images = want.getJSONArray("images");
       assertEquals(name, images.length(), got.images.size());
       for (int j = 0; j < images.length(); j++) assertEquals(name, images.getString(j), got.images.get(j));
-      assertEquals(name, want.isNull("intervalMs") ? 0 : want.getInt("intervalMs"), got.intervalMs);
-      if (want.has("dismissOnExpire")) {
-        assertEquals(name, want.getBoolean("dismissOnExpire"), got.dismissOnExpire);
-      }
+      assertEquals(name, !want.isNull("dismissOnExpire") && want.getBoolean("dismissOnExpire"), got.dismissOnExpire);
+      assertEquals(name, want.isNull("progressDirection") ? null : want.getString("progressDirection"), got.progressDirection);
+      assertEquals(name, !want.isNull("autoRotate") && want.getBoolean("autoRotate"), got.autoRotate);
+      assertEquals(name, want.isNull("textPosition") ? null : want.getString("textPosition"), got.textPosition);
     }
   }
 

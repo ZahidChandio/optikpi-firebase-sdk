@@ -19,12 +19,10 @@ test("images: http(s) only; the banner falls back to the first carousel image", 
 });
 
 test("styledBody adds the style's text line", () => {
-  const progress = { style: "progress", progressValue: "60" };
-  assert.equal(payload.styledBody("Hi", payload.pushStyle(progress), progress), "Hi\n▰▰▰▰▰▰▱▱▱▱ 60%");
-  const timer = { style: "timer", timerEndsAt: "1767225600000" };
-  assert.equal(payload.styledBody("Hi", payload.pushStyle(timer), timer), "Hi");
-  const labelled = { ...timer, timerLabel: "Ends at {time}" };
-  assert.match(payload.styledBody(null, payload.pushStyle(labelled), labelled), /^Ends at \d\d:\d\d$/);
+  const progress = { notification_type: "progress_bar", progress_current: "60" };
+  assert.equal(payload.styledBody("Hi", payload.pushStyle(progress)), "Hi\n▰▰▰▰▰▰▱▱▱▱ 60%");
+  const timer = { notification_type: "timer", timer_end_at: "1767225600000" };
+  assert.match(payload.styledBody(null, payload.pushStyle(timer)), /^⏱ \d\d:\d\d$/);
 });
 
 test("toStringMap and withoutTrackingIds", () => {

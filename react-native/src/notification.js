@@ -17,7 +17,7 @@ export const PROGRESS_SCALE = 1000;
 export function buildNotification({ id, data, title, body, imageUrl, config, platform, now, notifee }) {
   if (title == null && body == null) return null;
   const style = payload.pushStyle(data);
-  if (style.type === "timer" && style.endsAt <= now) return null;
+  if (style.type === "timer" && style.dismissOnExpire && style.endsAt <= now) return null;
   const banner = payload.bannerUrl(data);
   const isTimer = style.type === "timer";
   const isProgress = style.type === "progress";
@@ -51,14 +51,16 @@ export function buildNotification({ id, data, title, body, imageUrl, config, pla
       showChronometer: true,
       chronometerDirection: "down",
     });
-    // Removed at its end unless OptiKPI sent dismiss_on_expire false.
     if (style.dismissOnExpire) android.timeoutAfter = style.endsAt - now;
   }
   if (isProgress) {
-    android.progress = {
-      max: PROGRESS_SCALE,
-      current: Math.round((style.progressValue / style.progressMax) * PROGRESS_SCALE),
-    };
+    android.progress =
+      style.progressDirection === "indeterminate"
+        ? { indeterminate: true }
+        : {
+            max: PROGRESS_SCALE,
+            current: Math.round((style.progressValue / style.progressMax) * PROGRESS_SCALE),
+          };
   }
 
   // iOS attaches only local files, so the image is left to the Notification Service Extension
@@ -68,7 +70,7 @@ export function buildNotification({ id, data, title, body, imageUrl, config, pla
   return {
     id,
     title: title ?? undefined,
-    body: (isIos ? payload.styledBody(body, style, data) : body) ?? undefined,
+    body: (isIos ? payload.styledBody(body, style) : body) ?? undefined,
     data: { [DATA_KEY]: JSON.stringify(data) },
     android,
     ios,
