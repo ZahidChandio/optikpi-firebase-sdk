@@ -92,6 +92,10 @@ test("a tap on a notification Firebase drew itself still opens data.url and trac
   const campaignLink = { FCM_MSG: { data: { analyticsLabel: "t2" }, fcmOptions: { link: "https://r.example/x" } } };
   assert.equal(sw.tapDetails(campaignLink, ORIGIN).trackClick, false);
 
+  // Another sender's push Firebase drew: left to Firebase's own click handler.
+  const otherSender = { FCM_MSG: { data: { click_action: "/promo" }, notification: { title: "Hi" } } };
+  assert.equal(sw.tapDetails(otherSender, ORIGIN), null);
+
   const drawnBySdk = { optikpi: true, url: `${ORIGIN}/a`, trackingId: "t3", trackClick: true };
   assert.deepEqual(plain(sw.tapDetails(drawnBySdk, ORIGIN)), {
     url: `${ORIGIN}/a`,

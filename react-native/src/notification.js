@@ -77,10 +77,16 @@ export function buildNotification({ id, data, title, body, imageUrl, config, pla
   };
 }
 
-/** The push data a notification carries, or null when it isn't one of the SDK's. */
+/**
+ * The push data of a notification the SDK drew, or of an OptiKPI push iOS drew itself (Notifee
+ * gets presses on those too, with the push's own data); null for any other notification.
+ */
 export function readNotificationData(notification) {
   const raw = notification?.data?.[DATA_KEY];
-  if (typeof raw !== "string") return null;
+  if (typeof raw !== "string") {
+    const data = payload.toStringMap(notification?.data);
+    return payload.isOptikpiPush(data) ? data : null;
+  }
   try {
     const data = JSON.parse(raw);
     return data && typeof data === "object" ? payload.toStringMap(data) : null;

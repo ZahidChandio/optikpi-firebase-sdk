@@ -25,10 +25,10 @@ arrays and objects arrive JSON-encoded.
 | `clickLink` | OptiKPI's campaign redirect link (data-only pushes). It records the click itself. |
 | `ctaLink` | Older name of `clickLink` (Android). |
 | `analyticsLabel` (or `analytics_label`, `trackingId`; Android also `notification_id`) | The tracking ID sent with impression and click. |
-| `optikpiKey` | Sent by OptiKPI's provider on every push. |
+| `optikpiKey` | Sent by OptiKPI's provider on every push (blank on a Library "Send test"). |
 
 **Only OptiKPI pushes.** The SDKs draw, track and route the taps of a push only when it carries a
-tracking ID or `optikpiKey`. Any other push (the operator's own backend, another CRM) is left to
+tracking ID or an `optikpiKey` field (even a blank one: send tests have no tracking ID). Any other push (the operator's own backend, another CRM) is left to
 the app, so it isn't drawn twice.
 
 `fcmOptions.link` (web) is the same campaign redirect as `clickLink`, on normal pushes.

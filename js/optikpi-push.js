@@ -38,6 +38,7 @@ const OPTIKPI_KEYS = [
 
 /** True for an FCM push's data that OptiKPI sent. */
 export function isOptikpiPush(data) {
+  if (data?.optikpiKey != null) return true; // OptiKPI sends it on every push, blank on a send test
   return OPTIKPI_KEYS.some((key) => data?.[key] != null && String(data[key]).trim() !== "");
 }
 

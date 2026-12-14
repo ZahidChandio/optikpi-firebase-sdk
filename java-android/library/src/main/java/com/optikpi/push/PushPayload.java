@@ -71,7 +71,7 @@ public final class PushPayload {
    * every other push (the app's own backend, another CRM) to the app.
    */
   public static boolean isOptikpiPush(@Nullable Map<String, String> data) {
-    return trackingId(data) != null || read(data, "optikpiKey") != null;
+    return trackingId(data) != null || (data != null && data.containsKey("optikpiKey"));
   }
 
   @Nullable

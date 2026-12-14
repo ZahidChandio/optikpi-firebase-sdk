@@ -45,7 +45,7 @@ abstract final class PushPayload {
   /// True for a push OptiKPI sent: it has a tracking id or OptiKPI's `optikpiKey`. The SDK leaves
   /// every other push (the app's own backend, another CRM) to the app.
   static bool isOptikpiPush(Map<String, String>? data) =>
-      trackingId(data) != null || read(data, 'optikpiKey') != null;
+      trackingId(data) != null || (data?.containsKey('optikpiKey') ?? false);
 
   static String? title(Map<String, String>? data) => read(data, 'title');
 

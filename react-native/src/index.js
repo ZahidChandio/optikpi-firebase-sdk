@@ -307,11 +307,13 @@ async function handleBackgroundEvent({ type, detail }) {
   return false;
 }
 
-/** A tap on a push the SDK drew; false for any other notification. */
+/** A tap on a push the SDK drew, or one iOS drew; false for any other notification. */
 async function sdkTap(notification, actionId) {
   const data = readNotificationData(notification);
   if (!data) return false;
-  const tapKey = `${notification.id}:${actionId}`;
+  // A push iOS drew can also reach Firebase's tap listener (systemTap): same key, opened once.
+  const messageId = notification.data?.["gcm.message_id"];
+  const tapKey = messageId ? `fcm:${messageId}` : `${notification.id}:${actionId}`;
   if (handledTaps.has(tapKey)) return true;
   handledTaps.add(tapKey);
   const buttonIndex = buttonIndexOf(actionId);

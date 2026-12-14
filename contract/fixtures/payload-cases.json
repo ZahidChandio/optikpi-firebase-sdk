@@ -78,7 +78,8 @@
     { "data": { "analyticsLabel": "t1", "title": "Hi" }, "expected": true },
     { "data": { "trackingId": "t3" }, "expected": true },
     { "data": { "optikpiKey": "k1", "title": "Hi" }, "expected": true },
-    { "data": { "optikpiKey": "  ", "analyticsLabel": " " }, "expected": false },
+    { "data": { "optikpiKey": "  ", "analyticsLabel": " " }, "expected": true },
+    { "data": { "analyticsLabel": " ", "trackingId": "" }, "expected": false },
     { "data": { "title": "Order shipped", "body": "From the app's own backend" }, "expected": false },
     { "data": {}, "expected": false }
   ],

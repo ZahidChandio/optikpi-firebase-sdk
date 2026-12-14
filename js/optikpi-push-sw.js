@@ -201,6 +201,7 @@
    * site's own backend, another service) is left to Firebase and the site.
    */
   function isOptikpiPush(data) {
+    if (data?.optikpiKey != null) return true; // OptiKPI sends it on every push, blank on a send test
     return OPTIKPI_KEYS.some((key) => data?.[key] != null && String(data[key]).trim() !== "");
   }
 
@@ -688,6 +689,8 @@
         trackClick: Boolean(notificationData?.trackClick),
       };
     }
+    // Firebase drew it for another sender (no OptiKPI tracking key): Firebase's handler opens it.
+    if (!isOptikpiPush(firebasePayload.data)) return null;
     return {
       url: resolveNotificationUrl(getUrlFromPayload(firebasePayload), origin),
       trackingId: getTrackingIdFromPayload(firebasePayload),

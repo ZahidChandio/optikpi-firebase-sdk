@@ -134,6 +134,8 @@ final class PushNotifier {
       if (style.type == PushStyleType.timer && style.endsAt! <= _now().millisecondsSinceEpoch) {
         return true;
       }
+      // Tapped or dismissed while the images loaded: posting again would bring it back.
+      if (!await _isActive(id)) return true;
       await _show(
         PushContent(
           id: id,
@@ -150,6 +152,17 @@ final class PushNotifier {
       );
     }
     return true;
+  }
+
+  /// True while the text notification [id] is still up. Unknown counts as up.
+  Future<bool> _isActive(int id) async {
+    try {
+      final active = await _plugin.getActiveNotifications();
+      return active.any((notification) => notification.id == id && notification.tag == tag);
+    } catch (error) {
+      pushLog('active notifications unknown: $error');
+      return true;
+    }
   }
 
   /// False when the player turned notifications off (or denied them), so nothing is posted and

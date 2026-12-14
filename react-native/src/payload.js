@@ -50,7 +50,7 @@ export function trackingId(data) {
  * every other push (the app's own backend, another CRM) to the app.
  */
 export function isOptikpiPush(data) {
-  return trackingId(data) != null || read(data, "optikpiKey") != null;
+  return trackingId(data) != null || typeof data?.optikpiKey === "string";
 }
 
 /** The data without its tracking ids, so nothing is reported for it (test pushes). */

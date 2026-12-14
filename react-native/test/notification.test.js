@@ -99,4 +99,10 @@ test("readNotificationData ignores notifications that aren't the SDK's", () => {
   assert.equal(readNotificationData({ data: {} }), null);
   assert.equal(readNotificationData({ data: { [DATA_KEY]: "not json" } }), null);
   assert.equal(readNotificationData(undefined), null);
+  assert.equal(readNotificationData({ data: { title: "Not ours" } }), null);
+});
+
+test("readNotificationData reads an OptiKPI push iOS drew itself (its own data)", () => {
+  const n = { id: "ios-1", data: { analyticsLabel: "t1", url: "/games", "gcm.message_id": "m1" } };
+  assert.deepEqual(readNotificationData(n), n.data);
 });

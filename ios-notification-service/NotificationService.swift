@@ -172,7 +172,7 @@ struct OptikpiPushData {
   }
 
   /// True for a push OptiKPI sent: it has a tracking id or `optikpiKey`.
-  var isOptikpiPush: Bool { trackingId != nil || read("optikpiKey") != nil }
+  var isOptikpiPush: Bool { trackingId != nil || values["optikpiKey"] != nil }
 
   var trackingId: String? {
     for key in [
