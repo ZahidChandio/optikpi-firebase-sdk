@@ -12,6 +12,8 @@ SDKs. Built on React Native Firebase messaging and Notifee.
   banner). On iOS the timer's end time and a text progress bar go under the body.
 - Routes taps and buttons (`appLinks`, `customActionRoutes`, `onOpen`), also the tap that
   launched the app, and taps on pushes the OS drew.
+- `reportFields`: push data keys (such as `environment`) copied into each report's body, and kept
+  with reports that wait for a resend.
 - Reports impression and click once per push, keeps failed reports and sends them again.
 - Draws a push once when FCM delivers it twice, and draws nothing (and reports no impression) while notifications are off.
 - Never opens a target that starts with `//` or uses an unsafe scheme such as `javascript:` or `intent:`.

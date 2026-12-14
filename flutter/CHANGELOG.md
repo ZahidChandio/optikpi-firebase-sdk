@@ -11,6 +11,8 @@ First release, on the same payload contract and fixtures as the web and Java And
   On iOS the timer's end time and a text progress bar go under the body.
 - Routes taps and buttons (`appLinks`, `customActionRoutes`, `onOpen`), also the tap that
   launched the app, and taps on pushes the OS drew.
+- `reportFields`: push data keys (such as `environment`) copied into each report's body, and kept
+  with reports that wait for a resend.
 - Reports impression and click once per push, keeps failed reports and sends them again.
 - `requestPermission`, `getToken`, `logout` (deletes the FCM token) and `showTest`.
 - Draws a push once when FCM delivers it twice, and draws nothing (and reports no impression) while notifications are off.

@@ -137,3 +137,15 @@ test("isExpired", () => {
   assert.equal(isExpired("not a time", 0), true);
   assert.equal(isExpired(null, 0), true);
 });
+
+test("sends the push's reportFields with the report, also when resent", async () => {
+  const { server, storage, tracker } = setup();
+  const reporting = { config: { ...config, reportFields: ["environment", "missing"] } };
+  server.status = 503;
+  await tracker(reporting).track({ analyticsLabel: "t1", environment: "PROD", title: "Hi" }, IMPRESSION);
+  const kept = [...storage.map.values()].map((raw) => JSON.parse(raw));
+  assert.deepEqual(kept, [{ trackingId: "t1", status: "impression", attempts: 1, fields: { environment: "PROD" } }]);
+  server.status = 200;
+  await tracker(reporting).flush();
+  assert.deepEqual(server.reports.at(-1), { environment: "PROD", trackingId: "t1", status: "impression", platform: "android" });
+});

@@ -68,6 +68,7 @@ public final class OptikpiPush {
     @Nullable final OpenListener openListener;
     @Nullable final TokenListener tokenListener;
     @Nullable final TrackingHeaders trackingHeaders;
+    final List<String> reportFields;
 
     private Config(Builder builder) {
       trackUrl = builder.trackUrl;
@@ -78,6 +79,7 @@ public final class OptikpiPush {
       openListener = builder.openListener;
       tokenListener = builder.tokenListener;
       trackingHeaders = builder.trackingHeaders;
+      reportFields = Collections.unmodifiableList(new java.util.ArrayList<>(builder.reportFields));
     }
 
     public static final class Builder {
@@ -89,6 +91,7 @@ public final class OptikpiPush {
       private OpenListener openListener;
       private TokenListener tokenListener;
       private TrackingHeaders trackingHeaders;
+      private List<String> reportFields = Collections.emptyList();
 
       /** Your server's tracking endpoint; it forwards to OptiKPI with your ingest token. */
       public Builder trackUrl(@Nullable String url) { trackUrl = url; return this; }
@@ -104,6 +107,11 @@ public final class OptikpiPush {
       public Builder onOpen(@Nullable OpenListener listener) { openListener = listener; return this; }
       public Builder onNewToken(@Nullable TokenListener listener) { tokenListener = listener; return this; }
       public Builder trackingHeaders(@Nullable TrackingHeaders headers) { trackingHeaders = headers; return this; }
+      /**
+       * Push data keys copied into each report's body, e.g. "environment", so a report goes where
+       * its push came from. Kept with reports that wait for a resend.
+       */
+      public Builder reportFields(@NonNull List<String> keys) { reportFields = keys; return this; }
 
       @NonNull
       public Config build() { return new Config(this); }

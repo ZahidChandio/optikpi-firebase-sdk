@@ -27,15 +27,33 @@ export function isExpired(sentAt, now) {
  * safe. Each report is its own storage key, so a headless task and the app never overwrite each
  * other's entries.
  *
- * A kept report holds only its tracking id, status and attempts; it's saved before the send, so
- * a report survives the app being closed mid-send.
+ * A kept report holds only its tracking id, status, attempts and the push's `reportFields`; it's
+ * saved before the send, so a report survives the app being closed mid-send.
  *
  * `storage` has AsyncStorage's getItem, setItem, removeItem and getAllKeys (and uses multiGet and
  * multiRemove when it has them).
  */
-/** What a kept report holds: no title, body or other push content. */
-export function pendingEntry(trackingId, status, attempts) {
-  return JSON.stringify({ trackingId, status, attempts });
+/** What a kept report holds: no title, body or other push content beyond `reportFields`. */
+export function pendingEntry(trackingId, status, attempts, fields = {}) {
+  const entry = { trackingId, status, attempts };
+  if (Object.keys(fields).length > 0) entry.fields = fields;
+  return JSON.stringify(entry);
+}
+
+/** The push's `keys` that hold text, sent in the report as they were in the push. */
+export function reportedFields(data, keys = []) {
+  const fields = {};
+  for (const key of keys) {
+    const value = data?.[key];
+    if (typeof value === "string" && value !== "") fields[key] = value;
+  }
+  return fields;
+}
+
+/** Fields of a kept report: only text values. */
+function keptFields(value) {
+  if (!value || typeof value !== "object") return {};
+  return Object.fromEntries(Object.entries(value).filter(([, text]) => typeof text === "string"));
 }
 
 export function createTracker({ config, platform, storage, fetchImpl = fetch, now = Date.now }) {
@@ -47,7 +65,7 @@ export function createTracker({ config, platform, storage, fetchImpl = fetch, no
     return next;
   }
 
-  async function send(id, status) {
+  async function send(id, status, fields) {
     const controller = typeof AbortController === "function" ? new AbortController() : null;
     const timer = controller && setTimeout(() => controller.abort(), TIMEOUT_MS);
     try {
@@ -58,7 +76,7 @@ export function createTracker({ config, platform, storage, fetchImpl = fetch, no
           "x-sdk-version": `optikpi_push-react-native/${VERSION}`,
           ...config.trackingHeaders,
         },
-        body: JSON.stringify({ trackingId: id, status, platform }),
+        body: JSON.stringify({ ...fields, trackingId: id, status, platform }),
         signal: controller?.signal,
       });
       if (response.ok) return true;
@@ -76,7 +94,7 @@ export function createTracker({ config, platform, storage, fetchImpl = fetch, no
   }
 
   /** True when the report is sent (now or earlier). */
-  async function deliver(id, status, attempt) {
+  async function deliver(id, status, attempt, fields) {
     const key = `${status}_${id}`;
     if ((await storage.getItem(SENT_PREFIX + key)) != null) {
       await storage.removeItem(PENDING_PREFIX + key);
@@ -86,11 +104,11 @@ export function createTracker({ config, platform, storage, fetchImpl = fetch, no
     const isKept =
       attempt < MAX_ATTEMPTS && (wasKept || (await pendingKeys()).length < MAX_PENDING);
     if (isKept) {
-      await storage.setItem(PENDING_PREFIX + key, pendingEntry(id, status, attempt));
+      await storage.setItem(PENDING_PREFIX + key, pendingEntry(id, status, attempt, fields));
     } else if (wasKept) {
       await storage.removeItem(PENDING_PREFIX + key);
     }
-    if (await send(id, status)) {
+    if (await send(id, status, fields)) {
       await storage.setItem(SENT_PREFIX + key, String(now()));
       if (isKept) await storage.removeItem(PENDING_PREFIX + key);
       debug(`${status} sent for ${id}`);
@@ -119,7 +137,7 @@ export function createTracker({ config, platform, storage, fetchImpl = fetch, no
       const tries = entry.attempts ?? entry.attempt;
       const attempt = Number.isInteger(tries) ? tries : 1;
       // The endpoint is down again: the rest wait for the next report or start.
-      if (!(await deliver(id, entry.status, attempt + 1))) return;
+      if (!(await deliver(id, entry.status, attempt + 1, keptFields(entry.fields)))) return;
     }
   }
 
@@ -138,7 +156,8 @@ export function createTracker({ config, platform, storage, fetchImpl = fetch, no
       const id = readTrackingId(data);
       if (!id || !config.trackUrl) return Promise.resolve();
       return enqueue(async () => {
-        if (await deliver(id, status, 1)) await sendPending(`${status}_${id}`);
+        const fields = reportedFields(data, config.reportFields);
+        if (await deliver(id, status, 1, fields)) await sendPending(`${status}_${id}`);
       });
     },
     /** Sends kept reports, and forgets sent reports older than 30 days. */

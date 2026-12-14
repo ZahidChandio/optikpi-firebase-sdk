@@ -136,7 +136,8 @@ OptiKPI (and clears it on logout).
 
 **5. Your server** serves `trackUrl`: it forwards the JSON body to OptiKPI's ingest URL with
 `Authorization: Bearer <ingest token>`. The token stays on the server. `trackingHeaders` adds
-headers your endpoint needs. Every report carries `x-sdk-version: optikpi_push-flutter/{version}`.
+headers your endpoint needs; `reportFields` copies push data keys (such as `environment`) into
+the report's body, also when it's resent. Every report carries `x-sdk-version: optikpi_push-flutter/{version}`.
 A report that fails (no network, server down) is kept and sent again after the next report that
 gets through, or at the next `init`, so the endpoint may get the same report more than once;
 OptiKPI counts it once.

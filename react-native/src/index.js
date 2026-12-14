@@ -43,6 +43,7 @@ const DEFAULT_CONFIG = Object.freeze({
   appLinks: {},
   customActionRoutes: {},
   trackingHeaders: {},
+  reportFields: [],
   androidSmallIcon: "ic_launcher",
 });
 
@@ -81,10 +82,18 @@ function configure({
   appLinks = {},
   customActionRoutes = {},
   trackingHeaders = {},
+  reportFields = [],
   androidSmallIcon = DEFAULT_CONFIG.androidSmallIcon,
   registerBackgroundHandlers = false,
 } = {}) {
-  config = Object.freeze({ trackUrl, appLinks, customActionRoutes, trackingHeaders, androidSmallIcon });
+  config = Object.freeze({
+    trackUrl,
+    appLinks,
+    customActionRoutes,
+    trackingHeaders,
+    reportFields,
+    androidSmallIcon,
+  });
   tracker = null;
   if (registerBackgroundHandlers) {
     setBackgroundMessageHandler(getMessaging(), handleBackgroundMessage);

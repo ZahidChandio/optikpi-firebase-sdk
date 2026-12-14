@@ -14,6 +14,11 @@ export interface PushConfig {
   customActionRoutes?: AppLinks;
   /** Extra headers on each report, such as your API key. */
   trackingHeaders?: Record<string, string>;
+  /**
+   * Push data keys copied into each report's body, such as "environment", so a report goes where
+   * its push came from. Kept with reports that wait for a resend.
+   */
+  reportFields?: string[];
   /** Android small icon: a drawable or mipmap resource name. Default "ic_launcher". */
   androidSmallIcon?: string;
   /**

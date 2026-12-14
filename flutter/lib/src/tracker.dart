@@ -61,7 +61,8 @@ final class PushTracker {
     // the kept ones follow; while the endpoint is down they wait, rather than each new report
     // retrying all of them.
     return _enqueue(() async {
-      if (await _deliver(trackingId, status, 1)) await _sendPending(skipKey: key);
+      final fields = reportedFields(data, config.reportFields);
+      if (await _deliver(trackingId, status, 1, fields)) await _sendPending(skipKey: key);
     });
   }
 
@@ -94,8 +95,13 @@ final class PushTracker {
 
   /// True when the report is sent (now or earlier). It's kept before the send and removed once
   /// sent, so the OS ending the isolate mid-send doesn't lose it. A kept report holds only the
-  /// tracking id, status and attempts, never the push's text or links.
-  Future<bool> _deliver(String trackingId, String status, int attempt) async {
+  /// tracking id, status, attempts and the push's [PushConfig.reportFields], never its text or links.
+  Future<bool> _deliver(
+    String trackingId,
+    String status,
+    int attempt, [
+    Map<String, String> fields = const {},
+  ]) async {
     final key = '${status}_$trackingId';
     final pendingKey = '$_pendingPrefix$key';
     if (await _prefs.containsKey('$_sentPrefix$key')) {
@@ -104,8 +110,10 @@ final class PushTracker {
     }
     final isKept =
         await _prefs.containsKey(pendingKey) || (await _pendingKeys()).length < maxPending;
-    if (isKept) await _prefs.setString(pendingKey, pendingEntry(trackingId, status, attempt));
-    if (await _send(trackingId, status)) {
+    if (isKept) {
+      await _prefs.setString(pendingKey, pendingEntry(trackingId, status, attempt, fields));
+    }
+    if (await _send(trackingId, status, fields)) {
       await _prefs.setInt('$_sentPrefix$key', _now().millisecondsSinceEpoch);
       await _prefs.remove(pendingKey);
       pushLog('$status sent for $trackingId');
@@ -118,9 +126,24 @@ final class PushTracker {
     return false;
   }
 
-  /// What's kept of a report: `{"trackingId", "status", "attempts"}`.
-  static String pendingEntry(String trackingId, String status, int attempts) =>
-      jsonEncode({'trackingId': trackingId, 'status': status, 'attempts': attempts});
+  /// What's kept of a report: `{"trackingId", "status", "attempts"}`, plus `fields` when any.
+  static String pendingEntry(
+    String trackingId,
+    String status,
+    int attempts, [
+    Map<String, String> fields = const {},
+  ]) => jsonEncode({
+    'trackingId': trackingId,
+    'status': status,
+    'attempts': attempts,
+    if (fields.isNotEmpty) 'fields': fields,
+  });
+
+  /// The push's [keys] that hold text, sent in the report as they were in the push.
+  static Map<String, String> reportedFields(Map<String, String> data, List<String> keys) => {
+    for (final key in keys)
+      if (data[key]?.isNotEmpty ?? false) key: data[key]!,
+  };
 
   Future<Set<String>> _pendingKeys() async =>
       (await _prefs.getKeys()).where((key) => key.startsWith(_pendingPrefix)).toSet();
@@ -142,8 +165,16 @@ final class PushTracker {
           continue;
         }
         final attempts = entry['attempts'] ?? entry['attempt'];
+        final kept = entry['fields'];
+        final fields = kept is Map
+            ? {
+                for (final MapEntry(:key, :value) in kept.entries)
+                  if (value is String) '$key': value,
+              }
+            : const <String, String>{};
         // The endpoint is down again: the rest wait for the next report or init.
-        if (!await _deliver(trackingId, status, (attempts is int ? attempts : 1) + 1)) return;
+        final attempt = (attempts is int ? attempts : 1) + 1;
+        if (!await _deliver(trackingId, status, attempt, fields)) return;
       } on Object {
         await _prefs.remove(prefKey);
       }
@@ -151,7 +182,7 @@ final class PushTracker {
   }
 
   /// True on a 2xx answer.
-  Future<bool> _send(String trackingId, String status) async {
+  Future<bool> _send(String trackingId, String status, Map<String, String> fields) async {
     try {
       final response = await _client
           .post(
@@ -161,7 +192,12 @@ final class PushTracker {
               'x-sdk-version': 'optikpi_push-flutter/$optikpiPushVersion',
               ...config.trackingHeaders,
             },
-            body: jsonEncode({'trackingId': trackingId, 'status': status, 'platform': platform}),
+            body: jsonEncode({
+              ...fields,
+              'trackingId': trackingId,
+              'status': status,
+              'platform': platform,
+            }),
           )
           .timeout(timeout);
       if (response.statusCode >= 200 && response.statusCode < 300) return true;

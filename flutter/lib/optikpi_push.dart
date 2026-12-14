@@ -74,7 +74,8 @@ abstract final class OptikpiPush {
   /// http(s) URLs open in the browser and paths are ignored. A tap that launched the app reaches
   /// [onOpen] after the first frame, so your router is ready. [appLinks] maps `app://<name>`
   /// button links to paths; [customActionRoutes] maps custom button action types to paths.
-  /// [trackingHeaders] are added to each report. [onNewToken] gets each new FCM token: send it to
+  /// [trackingHeaders] are added to each report, and the push's [reportFields] (data keys such as
+  /// `environment`) to its body. [onNewToken] gets each new FCM token: send it to
   /// your server while a player is logged in.
   ///
   /// The SDK only ever acts on OptiKPI's pushes (those with a tracking id or `optikpiKey`); other
@@ -94,6 +95,7 @@ abstract final class OptikpiPush {
     Map<String, String> appLinks = const {},
     Map<String, String> customActionRoutes = const {},
     Map<String, String> trackingHeaders = const {},
+    List<String> reportFields = const [],
     String androidIcon = PushConfig.defaultAndroidIcon,
     ValueChanged<String>? onNewToken,
     bool registerBackgroundHandler = false,
@@ -105,6 +107,7 @@ abstract final class OptikpiPush {
       appLinks: Map.unmodifiable(appLinks),
       customActionRoutes: Map.unmodifiable(customActionRoutes),
       trackingHeaders: Map.unmodifiable(trackingHeaders),
+      reportFields: List.unmodifiable(reportFields),
       androidIcon: androidIcon,
     );
     _onOpen = onOpen;

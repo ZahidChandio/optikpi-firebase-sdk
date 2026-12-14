@@ -15,6 +15,7 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -57,7 +58,8 @@ final class PushTracker {
     // gets through, the kept ones follow; while the endpoint is down they wait, rather than
     // each new report retrying all of them.
     return EXECUTOR.submit(() -> {
-      if (deliver(appContext, config, data, trackingId, status, 1)) {
+      Map<String, String> fields = reportedFields(data, config.reportFields);
+      if (deliver(appContext, config, data, fields, trackingId, status, 1)) {
         sendPending(appContext, config, status + "_" + trackingId);
       }
     });
@@ -93,10 +95,10 @@ final class PushTracker {
   /**
    * True when the report is sent (now or earlier). It's kept before the send and removed once
    * sent, so Android ending the process mid-send doesn't lose it. A kept report holds only the
-   * tracking id, status and attempts, never the push's text or links.
+   * tracking id, status, attempts and the push's {@code reportFields}, never its text or links.
    */
   private static boolean deliver(Context context, OptikpiPush.Config config, Map<String, String> data,
-      String trackingId, String status, int attempt) {
+      Map<String, String> fields, String trackingId, String status, int attempt) {
     SharedPreferences sent = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     SharedPreferences pending = context.getSharedPreferences(PENDING_PREFS, Context.MODE_PRIVATE);
     String key = status + "_" + trackingId;
@@ -107,12 +109,12 @@ final class PushTracker {
     boolean isKept = pending.contains(key) || pending.getAll().size() < MAX_PENDING;
     if (isKept) {
       try {
-        pending.edit().putString(key, pendingEntry(trackingId, status, attempt)).commit();
+        pending.edit().putString(key, pendingEntry(trackingId, status, attempt, fields)).commit();
       } catch (Exception e) {
         Log.w(OptikpiPush.TAG, "Unable to keep a report: " + e.getMessage());
       }
     }
-    if (send(config, data, trackingId, status)) {
+    if (send(config, data, fields, trackingId, status)) {
       sent.edit().putLong(key, System.currentTimeMillis()).apply();
       pending.edit().remove(key).apply();
       OptikpiPush.debug(status + " sent for " + trackingId);
@@ -125,13 +127,25 @@ final class PushTracker {
     return false;
   }
 
-  /** What's kept of a report: `{"trackingId", "status", "attempts"}`. */
-  static String pendingEntry(String trackingId, String status, int attempts) throws org.json.JSONException {
-    return new JSONObject()
+  /** What's kept of a report: `{"trackingId", "status", "attempts"}`, plus `fields` when any. */
+  static String pendingEntry(String trackingId, String status, int attempts, Map<String, String> fields)
+      throws org.json.JSONException {
+    JSONObject entry = new JSONObject()
         .put("trackingId", trackingId)
         .put("status", status)
-        .put("attempts", attempts)
-        .toString();
+        .put("attempts", attempts);
+    if (!fields.isEmpty()) entry.put("fields", new JSONObject(fields));
+    return entry.toString();
+  }
+
+  /** The push's {@code keys} that hold text, sent in the report as they were in the push. */
+  static Map<String, String> reportedFields(Map<String, String> data, List<String> keys) {
+    Map<String, String> fields = new HashMap<>();
+    for (String key : keys) {
+      String value = data.get(key);
+      if (value != null && !value.isEmpty()) fields.put(key, value);
+    }
+    return fields;
   }
 
   private static void sendPending(Context context, OptikpiPush.Config config, @Nullable String skipKey) {
@@ -158,11 +172,20 @@ final class PushTracker {
           continue;
         }
         if (oldData != null) pending.edit().remove(stored.getKey()).apply();
-        // A resend no longer has the push: trackingHeaders gets just its tracking id.
-        Map<String, String> data = new HashMap<>();
+        // A resend no longer has the push: trackingHeaders gets just its tracking id and kept fields.
+        Map<String, String> fields = new HashMap<>();
+        JSONObject kept = entry.optJSONObject("fields");
+        if (kept != null) {
+          for (Iterator<String> keys = kept.keys(); keys.hasNext(); ) {
+            String key = keys.next();
+            Object value = kept.opt(key);
+            if (value instanceof String) fields.put(key, (String) value);
+          }
+        }
+        Map<String, String> data = new HashMap<>(fields);
         data.put("trackingId", trackingId);
         // The endpoint is down again: the rest wait for the next report or init.
-        if (!deliver(context, config, data, trackingId, entry.getString("status"), attempts + 1)) {
+        if (!deliver(context, config, data, fields, trackingId, entry.getString("status"), attempts + 1)) {
           return;
         }
       } catch (Exception e) {
@@ -172,11 +195,11 @@ final class PushTracker {
   }
 
   /** True on a 2xx answer. */
-  private static boolean send(
-      OptikpiPush.Config config, Map<String, String> data, String trackingId, String status) {
+  private static boolean send(OptikpiPush.Config config, Map<String, String> data,
+      Map<String, String> fields, String trackingId, String status) {
     HttpURLConnection connection = null;
     try {
-      JSONObject body = new JSONObject()
+      JSONObject body = new JSONObject(fields)
           .put("trackingId", trackingId)
           .put("status", status)
           .put("platform", "android");

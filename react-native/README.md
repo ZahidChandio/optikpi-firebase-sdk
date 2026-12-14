@@ -54,6 +54,7 @@ OptikpiPush.configure({
   appLinks: { deposit: "/wallet/deposit" },        // deeplink button value "app://deposit"
   customActionRoutes: { wallet: "/wallet" },       // button action { type: "custom" }
   trackingHeaders: { "x-api-key": "…" },
+  reportFields: ["environment"],                   // push data keys sent with each report
   androidSmallIcon: "ic_notification",
   registerBackgroundHandlers: true,                // see below
 });

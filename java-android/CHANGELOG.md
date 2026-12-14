@@ -5,6 +5,7 @@
 First Java Android release.
 - Draws OptiKPI pushes from FCM: title, body, picture (large icon), banner, and up to 3 action buttons. Push styles, from the fields OptiKPI's push composer sends: timer (live countdown, removed at the end), progress bar, carousel (the images flip) and banner overlay.
 - Opens a tap's or button's target through the app's `onOpen` listener (paths) or the browser (http(s) URLs), with `appLinks` and `customActionRoutes` for button actions.
+- `Config.Builder.reportFields(keys)`: push data keys (such as `environment`) copied into each report's body, and kept with reports that wait for a resend.
 - Reports impression and click to the app's `trackUrl`, once per push and status. A failed report is kept and sent again after the next report that gets through, or at the next `init`.
 - `OptikpiPush.logout(callback)` deletes the FCM token.
 - `OptikpiPush.showTest(context, data)` draws a sample push without Firebase or OptiKPI; nothing is reported.

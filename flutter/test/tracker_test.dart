@@ -124,4 +124,35 @@ void main() {
     await PushTracker(config: config, platform: 'ios', client: server.client).flush();
     expect(server.reports.single['platform'], 'ios');
   });
+
+  test("sends the push's reportFields with the report, also when resent", () async {
+    PushTracker reporting() => PushTracker(
+      config: const PushConfig(
+        trackUrl: 'https://op.example/track',
+        reportFields: ['environment', 'missing'],
+      ),
+      platform: 'android',
+      client: server.client,
+      now: () => now,
+    );
+    server.status = 503;
+    await reporting().track({
+      'analyticsLabel': 't1',
+      'environment': 'PROD',
+      'title': 'Hi',
+    }, PushTracker.impression);
+    server.status = 200;
+    await reporting().flush();
+    expect(server.reports.last, {
+      'environment': 'PROD',
+      'trackingId': 't1',
+      'status': 'impression',
+      'platform': 'android',
+    });
+  });
+
+  test('PushConfig keeps reportFields through its stored copy', () {
+    const config = PushConfig(reportFields: ['environment']);
+    expect(PushConfig.fromJson(config.toJson()).reportFields, ['environment']);
+  });
 }

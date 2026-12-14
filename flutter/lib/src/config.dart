@@ -8,6 +8,7 @@ final class PushConfig {
     this.appLinks = const {},
     this.customActionRoutes = const {},
     this.trackingHeaders = const {},
+    this.reportFields = const [],
     this.androidIcon = defaultAndroidIcon,
   });
 
@@ -26,6 +27,10 @@ final class PushConfig {
   /// Extra headers on each tracking report, e.g. your environment header.
   final Map<String, String> trackingHeaders;
 
+  /// Push data keys copied into each report's body, e.g. `environment`, so a report goes where
+  /// its push came from. Kept with reports that wait for a resend.
+  final List<String> reportFields;
+
   /// The status-bar icon on Android, as a resource name (`@mipmap/…` or `@drawable/…`).
   final String androidIcon;
 
@@ -34,6 +39,7 @@ final class PushConfig {
     'appLinks': appLinks,
     'customActionRoutes': customActionRoutes,
     'trackingHeaders': trackingHeaders,
+    'reportFields': reportFields,
     'androidIcon': androidIcon,
   });
 
@@ -51,6 +57,9 @@ final class PushConfig {
         appLinks: strings(map['appLinks']),
         customActionRoutes: strings(map['customActionRoutes']),
         trackingHeaders: strings(map['trackingHeaders']),
+        reportFields: map['reportFields'] is List
+            ? [for (final key in map['reportFields'] as List) '$key']
+            : const [],
         androidIcon: icon is String && icon.isNotEmpty ? icon : defaultAndroidIcon,
       );
     } on Object {
