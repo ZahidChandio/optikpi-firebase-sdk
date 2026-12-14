@@ -85,7 +85,7 @@ function urlBase64ToBytes(value) {
 
 /**
  * Firebase's getToken reuses the browser's push subscription as it is. One made with another key
- * (e.g. by the earlier VAPID SDK at the same scope) can't receive Firebase's pushes, so it's
+ * (e.g. by the old web push SDK, optikpi-push-sdk.js, at the same scope) can't receive Firebase's pushes, so it's
  * removed and getToken makes a new one.
  */
 async function dropSubscriptionWithOtherKey(registration, vapidKey) {

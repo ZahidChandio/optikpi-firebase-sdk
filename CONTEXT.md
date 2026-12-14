@@ -53,8 +53,8 @@ is already in customers' apps. This repo copies its shape on purpose:
   hands a foreground push to the page, so if that page doesn't run the SDK the push isn't shown.
   Load the page SDK on every page of the site.
 - **The root `optikpi-push-sdk.js` and `optikpi-service-worker.js` are gone.** Sites that load
-  them straight from this repo (the earlier VAPID SDK) break when they update; they move to `js/`
-  as in [`js/README.md`](js/README.md).
+  them straight from this repo (the old web push SDK) break when they update; they move to `js/` as
+  in [`js/README.md`](js/README.md).
 - **iOS buttons** aren't drawn by the Flutter and React Native SDKs (iOS needs notification
   categories registered ahead of time).
 - **Not run on a device yet.** The Java Android library, the Flutter and React Native native

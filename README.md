@@ -102,8 +102,8 @@ package folder from the tag.
 A change to `contract/` affects every SDK. Make it backward compatible (new optional fields, new
 button types), and update the fixtures with it.
 
-The earlier VAPID SDK (`optikpi-push-sdk.js`, `push.optikpi.com`) is replaced by this one. It is in
-the git history before this version.
+The old web push SDK (`optikpi-push-sdk.js`, which sent subscriptions to `push.optikpi.com`) is
+replaced by this one. It is in the git history before this version.
 
 ## License
 
