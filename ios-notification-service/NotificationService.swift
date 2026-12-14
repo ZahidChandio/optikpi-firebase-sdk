@@ -22,7 +22,10 @@ class NotificationService: UNNotificationServiceExtension {
     _ request: UNNotificationRequest,
     withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void
   ) {
-    guard let content = request.content.mutableCopy() as? UNMutableNotificationContent else {
+    // Only OptiKPI's pushes (a tracking id or optikpiKey); the app's own pass through unchanged.
+    guard OptikpiPushData(userInfo: request.content.userInfo).isOptikpiPush,
+      let content = request.content.mutableCopy() as? UNMutableNotificationContent
+    else {
       contentHandler(request.content)
       return
     }
@@ -79,13 +82,11 @@ class NotificationService: UNNotificationServiceExtension {
         completion(nil)
         return
       }
-      let ext: String
-      switch http.mimeType {
-      case "image/png": ext = "png"
-      case "image/gif": ext = "gif"
-      case "image/webp": ext = "webp"
-      default: ext = "jpg"
-      }
+      // iOS picks the image type from the file's extension. Servers often send
+      // application/octet-stream, so the file's first bytes decide, then the MIME type and the URL.
+      let ext =
+        imageExtension(of: location) ?? imageExtension(mimeType: http.mimeType)
+        ?? imageExtension(mimeType: "image/\(url.pathExtension.lowercased())") ?? "jpg"
       let file = FileManager.default.temporaryDirectory
         .appendingPathComponent("optikpi_push_\(UUID().uuidString).\(ext)")
       do {
@@ -95,6 +96,36 @@ class NotificationService: UNNotificationServiceExtension {
         completion(nil)
       }
     }.resume()
+  }
+
+  /// The extension for an image file's first bytes: PNG, GIF, JPEG or WebP. Nil when unknown.
+  static func imageExtension(of file: URL) -> String? {
+    guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+    defer { try? handle.close() }
+    return imageExtension(header: [UInt8](handle.readData(ofLength: 12)))
+  }
+
+  static func imageExtension(header bytes: [UInt8]) -> String? {
+    if bytes.starts(with: [0x89, 0x50, 0x4E, 0x47]) { return "png" }
+    if bytes.starts(with: [0x47, 0x49, 0x46, 0x38]) { return "gif" }
+    if bytes.starts(with: [0xFF, 0xD8, 0xFF]) { return "jpg" }
+    // "RIFF", four size bytes, "WEBP".
+    if bytes.count >= 12, bytes.starts(with: [0x52, 0x49, 0x46, 0x46]),
+      Array(bytes[8..<12]) == [0x57, 0x45, 0x42, 0x50]
+    {
+      return "webp"
+    }
+    return nil
+  }
+
+  static func imageExtension(mimeType: String?) -> String? {
+    switch mimeType?.lowercased() {
+    case "image/png": return "png"
+    case "image/gif": return "gif"
+    case "image/jpeg", "image/jpg": return "jpg"
+    case "image/webp": return "webp"
+    default: return nil
+    }
   }
 
   /// Reports to the app's tracking URL (`OptikpiPushTrackUrl` in this extension's Info.plist).
@@ -139,6 +170,9 @@ struct OptikpiPushData {
     return value
   }
 
+  /// True for a push OptiKPI sent: it has a tracking id or `optikpiKey`.
+  var isOptikpiPush: Bool { trackingId != nil || read("optikpiKey") != nil }
+
   var trackingId: String? {
     for key in [
       "analyticsLabel", "analytics_label", "google.analytics.label", "gcm.analytics_label",
@@ -169,14 +203,63 @@ struct OptikpiPushData {
       .filter { Self.webUrl($0) != nil }
   }
 
-  private var style: String? { read("style")?.lowercased() }
+  /// The style OptiKPI asked for: `notification_type` (`timer`, `progress_bar`), else `style`.
+  private var style: String? {
+    for key in ["notification_type", "style"] {
+      switch read(key)?.lowercased() {
+      case "timer": return "timer"
+      case "progress", "progress_bar": return "progress"
+      case let other?: if key == "style" { return other }
+      case nil: continue
+      }
+    }
+    return nil
+  }
 
-  /// `timerEndsAt` on a timer push: epoch seconds (fewer than 12 digits) or milliseconds.
+  /// The end of a timer push: `timer_end_at`, else `timerEndsAt`.
   var timerEnd: Date? {
-    guard style == "timer", let end = read("timerEndsAt"), end.count <= 13,
-      end.allSatisfy({ $0.isASCII && $0.isNumber }), let value = Double(end)
+    guard style == "timer" else { return nil }
+    return Self.parseTimerEnd(read("timer_end_at") ?? read("timerEndsAt"))
+  }
+
+  /// Epoch seconds (fewer than 12 digits) or milliseconds (at most 13), or an ISO 8601 time with
+  /// `Z` or an offset (as contract/push-payload.md describes). Else nil.
+  static func parseTimerEnd(_ end: String?) -> Date? {
+    guard let end = end else { return nil }
+    if end.allSatisfy({ $0.isASCII && $0.isNumber }) {
+      guard end.count <= 13, let value = Double(end) else { return nil }
+      return Date(timeIntervalSince1970: end.count < 12 ? value : value / 1000)
+    }
+    let pattern =
+      #"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|z|([+-])(\d{2}):?(\d{2}))$"#
+    guard let regex = try? NSRegularExpression(pattern: pattern),
+      let match = regex.firstMatch(in: end, range: NSRange(end.startIndex..., in: end))
     else { return nil }
-    return Date(timeIntervalSince1970: end.count < 12 ? value : value / 1000)
+    func group(_ index: Int) -> String? {
+      guard let range = Range(match.range(at: index), in: end) else { return nil }
+      return String(end[range])
+    }
+    func number(_ index: Int) -> Int { group(index).flatMap { Int($0) } ?? 0 }
+    let (year, month, day) = (number(1), number(2), number(3))
+    let (hour, minute, second) = (number(4), number(5), number(6))
+    let millis = group(7).map { Int(String(($0 + "00").prefix(3))) ?? 0 } ?? 0
+    var offsetMinutes = 0
+    if let sign = group(9) {
+      let (offsetHours, offsetMins) = (number(10), number(11))
+      guard offsetHours <= 18, offsetMins <= 59 else { return nil }
+      offsetMinutes = (sign == "-" ? -1 : 1) * (offsetHours * 60 + offsetMins)
+    }
+    guard (1...12).contains(month), hour <= 23, minute <= 59, second <= 59 else { return nil }
+    var calendar = Calendar(identifier: .gregorian)
+    guard let utc = TimeZone(identifier: "UTC") else { return nil }
+    calendar.timeZone = utc
+    let components = DateComponents(
+      year: year, month: month, day: day, hour: hour, minute: minute, second: second)
+    // An impossible day (February 30) isn't a time.
+    guard let date = calendar.date(from: components),
+      calendar.component(.month, from: date) == month, calendar.component(.day, from: date) == day
+    else { return nil }
+    return date.addingTimeInterval(Double(millis) / 1000 - Double(offsetMinutes * 60))
   }
 
   /// The line under the body: the timer label, or the progress text bar.
@@ -187,8 +270,10 @@ struct OptikpiPushData {
       formatter.dateStyle = .none
       return label.replacingOccurrences(of: "{time}", with: formatter.string(from: end))
     }
-    guard style == "progress", let value = Self.number(read("progressValue")) else { return nil }
-    let rawMax = read("progressMax")
+    guard style == "progress",
+      let value = Self.number(read("progress_current") ?? read("progressValue"))
+    else { return nil }
+    let rawMax = read("progress_max") ?? read("progressMax")
     guard let max = rawMax == nil ? 100 : Self.number(rawMax), max > 0 else { return nil }
     return Self.progressText(value: Swift.min(max, Swift.max(0, value)), max: max)
   }

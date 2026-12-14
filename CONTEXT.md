@@ -39,9 +39,16 @@ is already in customers' apps. This repo copies its shape on purpose:
 
 ## Decisions to confirm with OptiKPI
 
-- **Push style field names** (`style`, `timerEndsAt`, `timerLabel`, `progressValue`,
-  `progressMax`, `intervalMs`) were proposed by the SDK, not taken from OptiKPI's sender. Until
-  OptiKPI's push composer sends them, every push is drawn plain. See the contract.
+- **Push style fields.** Every SDK reads the names OptiKPI's review says its sender already uses:
+  `notification_type` (`timer`, `progress_bar`), `timer_end_at`, `dismiss_on_expire`,
+  `progress_current`, `progress_max`. The earlier names (`style`, `timerEndsAt`, `progressValue`,
+  `progressMax`) still work. The exact formats weren't checked against the casino app's
+  RichPushPayloadParser.kt (not reachable from here): `timer_end_at` is read as epoch seconds,
+  epoch milliseconds or ISO 8601 with an offset. `timer_format` and `progress_direction` aren't
+  used yet, until OptiKPI says what they mean. Carousel, banner overlay and `timerLabel` are
+  still the SDK's proposal.
+- **Only OptiKPI's pushes.** Every SDK acts only on pushes with a tracking id or `optikpiKey`,
+  and takes over none of the app's handlers unless asked (see each README).
 - **Data-only pushes to Android, `notification` + `mutable-content` to iOS.** Only a push the SDK
   draws gets buttons, styles and an impression on arrival; see each SDK's "What draws what".
 
@@ -57,6 +64,10 @@ is already in customers' apps. This repo copies its shape on purpose:
   in [`js/README.md`](js/README.md).
 - **iOS buttons** aren't drawn by the Flutter and React Native SDKs (iOS needs notification
   categories registered ahead of time).
+- **CI hasn't run on PR #21 yet**, so the Android library has only been compiled and tested here
+  against stubs.
+- **iOS extension:** a failed impression report isn't retried, and the tracking headers come
+  from its Info.plist, fixed at build time.
 - **Not run on a device yet.** The Java Android library, the Flutter and React Native native
   parts and the iOS extension were written and unit-tested without an Android SDK, a Swift
   toolchain or a device. CI builds the Android library; the rest needs a device check before

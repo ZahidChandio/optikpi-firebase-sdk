@@ -40,6 +40,10 @@ target. iOS can't add per-push buttons; buttons need categories registered ahead
 4. Flutter: in `ios/Podfile`, nothing is needed (the extension uses no pods). React Native: the
    same.
 
+The extension changes only OptiKPI's pushes (a tracking id or `optikpiKey`); your app's other
+pushes pass through as they came. It picks the picture's type from the file's first bytes (PNG,
+JPEG, GIF, WebP), so a server that sends `application/octet-stream` still works.
+
 ## What OptiKPI's sender needs to send
 
 iOS runs the extension only for a push with a visible alert and `mutable-content`:
