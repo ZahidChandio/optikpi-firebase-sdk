@@ -7,7 +7,7 @@
   "type": "module",
   "main": "src/index.js",
   "types": "index.d.ts",
-  "files": ["src", "android", "index.d.ts", "CHANGELOG.md", "LICENSE"],
+  "files": ["src", "android", "android-rich", "index.d.ts", "CHANGELOG.md", "LICENSE"],
   "peerDependencies": {
     "@notifee/react-native": ">=9.1.8 <10",
     "@react-native-async-storage/async-storage": ">=2 <4",

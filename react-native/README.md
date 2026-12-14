@@ -18,17 +18,21 @@ its issues before a React Native upgrade.
 
 ## Add it
 
-The SDK isn't on npm, and npm can't install a folder of a git repository. Copy the
-`react-native` folder from a release tag, `react-native-v{version}` (see
-[`CHANGELOG.md`](CHANGELOG.md)), into the app, for example as `vendor/optikpi-push`, then:
+The SDK isn't on npm, and npm can't install a folder of a git repository. From a release tag,
+`react-native-v{version}` (see [`CHANGELOG.md`](CHANGELOG.md)), copy the `react-native` folder
+into the app, for example as `vendor/optikpi-push`, and the repo's `android-rich` folder into it
+(the carousel and banner overlay on Android, shared with the Java SDK), then:
 
 ```bash
+cp -R optikpi-firebase-sdk/react-native vendor/optikpi-push
+cp -R optikpi-firebase-sdk/android-rich vendor/optikpi-push/android-rich
 npm install ./vendor/optikpi-push
 npm install @react-native-firebase/app @react-native-firebase/messaging @notifee/react-native @react-native-async-storage/async-storage
 ```
 
-To update, replace the folder with the one from the newer tag. (pnpm can install it straight
-from git: `pnpm add "github:gamingcrafts/optikpi-firebase-sdk#react-native-v0.1.0&path:/react-native"`.)
+To update, replace both folders with the ones from the newer tag. Without `android-rich` the
+Android build stops with "android-rich not found". (Installing straight from git, for example
+with pnpm's `path:/react-native`, leaves `android-rich` out, so it doesn't work.)
 
 Set up React Native Firebase first ([rnfirebase.io](https://rnfirebase.io)).
 

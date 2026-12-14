@@ -22,11 +22,12 @@ dependencies:
       ref: flutter-v0.1.0
 ```
 
-**Android** (minSdk 24): `flutter_local_notifications` needs core library desugaring in
-`android/app/build.gradle(.kts)`:
+**Android** (minSdk 24): `flutter_local_notifications` 23 needs compileSdk 37 (Flutter's default
+is 36) and core library desugaring in `android/app/build.gradle(.kts)`:
 
 ```kotlin
 android {
+  compileSdk = 37
   compileOptions { isCoreLibraryDesugaringEnabled = true }
 }
 dependencies { coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4") }

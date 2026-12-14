@@ -65,7 +65,7 @@ jobs:
           git -C "$GITHUB_WORKSPACE" branch -f ci-head HEAD
           ref=$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)
           flutter pub add "optikpi_push:{\"git\":{\"url\":\"$GITHUB_WORKSPACE\",\"path\":\"flutter\",\"ref\":\"$ref\"}}"
-      - name: Apply the README's Android setup (minSdk 24, core library desugaring)
+      - name: Apply the README's Android setup (compileSdk 37, minSdk 24, core library desugaring)
         working-directory: ${{ runner.temp }}/ci_app/android/app
         run: |
           python3 - <<'PY'
@@ -73,8 +73,9 @@ jobs:
           path = "build.gradle.kts"
           text = open(path).read()
           text, minsdk = re.subn(r"minSdk = .*", "minSdk = 24", text, count=1)
+          text, compilesdk = re.subn(r"compileSdk = .*", "compileSdk = 37", text, count=1)
           text, desugar = re.subn(r"compileOptions \{", "compileOptions {\n        isCoreLibraryDesugaringEnabled = true", text, count=1)
-          if not (minsdk and desugar):
+          if not (minsdk and compilesdk and desugar):
               raise SystemExit(f"flutter create's build.gradle.kts changed shape: {path}")
           text += '\ndependencies { coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4") }\n'
           open(path, "w").write(text)

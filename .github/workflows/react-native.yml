@@ -60,6 +60,7 @@ jobs:
         run: |
           mkdir -p vendor
           cp -R "$GITHUB_WORKSPACE/react-native" vendor/optikpi-push
+          cp -R "$GITHUB_WORKSPACE/android-rich" vendor/optikpi-push/android-rich
           npm install ./vendor/optikpi-push
           # Peer dependencies within the SDK's ranges (react-native/package.json), so a new major
           # can't turn this job red for a reason that isn't the SDK.
