@@ -67,6 +67,9 @@ useEffect(() => {
   const started = OptikpiPush.start({
     onOpen: (target) => navigate(target),       // "/wallet" or a web URL
     onNewToken: (token) => api.saveFcmToken(token),
+    // The launch tap is handed out once and start() reads it; your own goes back to you:
+    onOtherInitialNotification: (initial) => handleMyLaunch(initial), // Notifee's
+    onOtherInitialMessage: (message) => handleMyLaunch(message),      // Firebase's
   });
   return () => { started.then((stop) => stop()); };
 }, []);

@@ -1,7 +1,7 @@
 // Types for @optikpi/push-react-native. The SDK is plain JavaScript (src/), so no build step.
 
 import type { FirebaseMessagingTypes } from "@react-native-firebase/messaging";
-import type { Event } from "@notifee/react-native";
+import type { Event, InitialNotification } from "@notifee/react-native";
 
 export type AppLinks = Record<string, string>;
 
@@ -33,6 +33,13 @@ export interface StartOptions {
   onOpen?: ((target: string) => void | Promise<void>) | null;
   /** Called with the new FCM token; send it to your backend for OptiKPI. */
   onNewToken?: ((token: string) => void) | null;
+  /**
+   * Gets the Notifee launch notification when it isn't the SDK's: `notifee.getInitialNotification()`
+   * is handed out once, and `start` reads it.
+   */
+  onOtherInitialNotification?: ((initial: InitialNotification) => void) | null;
+  /** Same for Firebase's `getInitialNotification()`, when another sender's push launched the app. */
+  onOtherInitialMessage?: ((message: FirebaseMessagingTypes.RemoteMessage) => void) | null;
 }
 
 export type PushData = Record<string, unknown>;

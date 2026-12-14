@@ -87,6 +87,10 @@ app's unless asked:
   }
   ```
 
+- **The launch tap.** Firebase hands out `getInitialMessage()` only once, and `init` reads it.
+  When another sender's push launched the app, `init` passes it to `onOtherInitialMessage`.
+- **iOS foreground presentation** stays as your app set it. Keep Firebase's default (no alert,
+  sound or badge): the SDK draws foreground OptiKPI pushes itself, so iOS would show them twice.
 - **Foreground messages.** `init` listens to `FirebaseMessaging.onMessage`, which allows many
   listeners; your own listener keeps working and can skip `OptikpiPush.isOptikpiPush(message.data)`.
 - **flutter_local_notifications**, which keeps one tap callback per app. By default the SDK

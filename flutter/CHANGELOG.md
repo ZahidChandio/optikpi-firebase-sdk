@@ -4,6 +4,8 @@
 
 First release, on the same payload contract and fixtures as the web and Java Android SDKs.
 
+- `onOtherInitialMessage`: the launch tap of another sender's push goes back to the app. iOS
+  foreground presentation is left as the app set it.
 - Draws OptiKPI pushes in the foreground and data-only pushes in the background: title, body,
   picture, banner and up to 3 action buttons (Android).
 - Push styles, from the fields OptiKPI's push composer sends: timer (Android: live countdown,

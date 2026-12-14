@@ -5,6 +5,8 @@
 First release, on the same payload contract and fixtures as the web, Java Android and Flutter
 SDKs. Built on React Native Firebase messaging and Notifee.
 
+- `onOtherInitialNotification` / `onOtherInitialMessage` in `start`: a launch by the app's own
+  notification or another sender's push goes back to the app.
 - Draws OptiKPI pushes in the foreground and data-only pushes in the background: title, body,
   picture, banner and up to 3 action buttons (Android).
 - Push styles, from the fields OptiKPI's push composer sends: timer (Android: live countdown,

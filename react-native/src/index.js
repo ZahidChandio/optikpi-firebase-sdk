@@ -107,7 +107,12 @@ function configure({
  * opens taps (also the one that launched the app) with `onOpen`, passes new tokens to
  * `onNewToken`, and sends reports that failed earlier. Returns a function that stops listening.
  */
-async function start({ onOpen: openHandler = null, onNewToken = null } = {}) {
+async function start({
+  onOpen: openHandler = null,
+  onNewToken = null,
+  onOtherInitialNotification = null,
+  onOtherInitialMessage = null,
+} = {}) {
   // A second start replaces the first, so pushes aren't drawn and taps opened twice.
   stopCurrent?.();
   onOpen = openHandler;
@@ -134,11 +139,17 @@ async function start({ onOpen: openHandler = null, onNewToken = null } = {}) {
   try {
     await ensureChannel();
     const initialNotification = await notifee.getInitialNotification();
-    if (initialNotification) {
-      await sdkTap(initialNotification.notification, initialNotification.pressAction?.id);
+    // Both are handed out once: a launch by the app's own notification goes back to the app.
+    if (
+      initialNotification &&
+      !(await sdkTap(initialNotification.notification, initialNotification.pressAction?.id))
+    ) {
+      onOtherInitialNotification?.(initialNotification);
     }
     const initialMessage = await getInitialNotification(fcm);
-    if (initialMessage) await systemTap(initialMessage);
+    if (initialMessage && !(await systemTap(initialMessage))) {
+      onOtherInitialMessage?.(initialMessage);
+    }
   } catch (error) {
     // A start that fails leaves nothing listening; the app can call start again.
     stop();
@@ -357,11 +368,12 @@ async function sdkTap(notification, actionId) {
 /** A tap on a push the OS drew (the app was in the background). Others are left to the app. */
 async function systemTap(message) {
   const data = payload.toStringMap(message.data);
-  if (!payload.isOptikpiPush(data)) return;
+  if (!payload.isOptikpiPush(data)) return false;
   const tapKey = `fcm:${message.messageId}`;
-  if (message.messageId && handledTaps.has(tapKey)) return;
+  if (message.messageId && handledTaps.has(tapKey)) return true;
   handledTaps.add(tapKey);
   await openThenReport(handleTap({ data, config, tracker: getTracker() }));
+  return true;
 }
 
 /** Opens the target first; the reports go out alongside and never hold it up. */

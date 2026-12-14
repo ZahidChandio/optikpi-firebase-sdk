@@ -89,6 +89,10 @@ abstract final class OptikpiPush {
   ///   notifications then go to [onOtherNotificationResponse]. An app that initializes the plugin
   ///   itself passes false and calls [handleNotificationResponse] from its own callback, and with
   ///   the plugin's launch details.
+  /// - The launch tap: Firebase hands out `getInitialMessage()` once, so when another sender's
+  ///   push launched the app, [onOtherInitialMessage] gets it.
+  /// - iOS foreground presentation: left as the app set it. Keep Firebase's default (no alert),
+  ///   or OptiKPI pushes in the foreground show twice.
   static Future<void> init({
     String? trackUrl,
     PushOpenHandler? onOpen,
@@ -101,6 +105,7 @@ abstract final class OptikpiPush {
     bool registerBackgroundHandler = false,
     bool initializeLocalNotifications = true,
     ValueChanged<NotificationResponse>? onOtherNotificationResponse,
+    ValueChanged<RemoteMessage>? onOtherInitialMessage,
   }) async {
     _config = PushConfig(
       trackUrl: trackUrl,
@@ -129,8 +134,6 @@ abstract final class OptikpiPush {
     if (registerBackgroundHandler) {
       FirebaseMessaging.onBackgroundMessage(optikpiPushBackgroundHandler);
     }
-    // The SDK draws foreground pushes itself (with buttons and styles), so iOS mustn't too.
-    await messaging.setForegroundNotificationPresentationOptions();
     _subscriptions
       ..add(FirebaseMessaging.onMessage.listen(handleMessage))
       ..add(FirebaseMessaging.onMessageOpenedApp.listen((message) => _onSystemTap(message)))
@@ -155,7 +158,9 @@ abstract final class OptikpiPush {
         }
       }
       final initial = await messaging.getInitialMessage();
-      if (initial != null) _onSystemTap(initial, isLaunch: true);
+      if (initial != null && !_onSystemTap(initial, isLaunch: true)) {
+        onOtherInitialMessage?.call(initial);
+      }
     }
 
     // Reports that failed earlier (no network, server down) are sent again.
@@ -355,13 +360,15 @@ abstract final class OptikpiPush {
 
   /// A tap on a push the OS drew (the app was in the background). Other apps' and services'
   /// pushes are left to the app.
-  static void _onSystemTap(RemoteMessage message, {bool isLaunch = false}) {
+  /// False for another sender's push, which is left to the app.
+  static bool _onSystemTap(RemoteMessage message, {bool isLaunch = false}) {
     final data = PushPayload.fromMessageData(message.data);
-    if (!PushPayload.isOptikpiPush(data)) return;
+    if (!PushPayload.isOptikpiPush(data)) return false;
     _finishTap(
       handleTap(data: data, config: _config, tracker: _tracker ?? _newTracker(_config)),
       isLaunch: isLaunch,
     );
+    return true;
   }
 
   /// Opens the target first; the reports go out alongside and never hold it up.
