@@ -17,6 +17,25 @@ export function memoryStorage() {
   };
 }
 
+/** memoryStorage with AsyncStorage's batch calls, counting the calls made. */
+export function batchStorage() {
+  const storage = memoryStorage();
+  storage.calls = { getItem: 0, multiGet: 0 };
+  const getItem = storage.getItem;
+  storage.getItem = async (key) => {
+    storage.calls.getItem++;
+    return getItem(key);
+  };
+  storage.multiGet = async (keys) => {
+    storage.calls.multiGet++;
+    return keys.map((key) => [key, storage.map.has(key) ? storage.map.get(key) : null]);
+  };
+  storage.multiRemove = async (keys) => {
+    for (const key of keys) storage.map.delete(key);
+  };
+  return storage;
+}
+
 /** A tracking endpoint that records each report and answers with `status`. */
 export function fakeServer() {
   const server = {

@@ -69,9 +69,12 @@ function getTracker() {
 
 /**
  * Call at the top of your index.js, before AppRegistry.registerComponent: a push can arrive in
- * the background with no screen mounted. Registers the background handlers, unless
- * `registerBackgroundHandlers` is false (then call handleBackgroundMessage and
- * handleBackgroundEvent from yours).
+ * the background with no screen mounted.
+ *
+ * The SDK only acts on OptiKPI's pushes (a tracking id or `optikpiKey`) and takes over nothing
+ * unasked. Firebase and Notifee keep one background handler each per app: with
+ * `registerBackgroundHandlers: true` the SDK registers its own (which ignore everything that
+ * isn't OptiKPI's); otherwise call handleBackgroundMessage and handleBackgroundEvent from yours.
  */
 function configure({
   trackUrl = null,
@@ -79,7 +82,7 @@ function configure({
   customActionRoutes = {},
   trackingHeaders = {},
   androidSmallIcon = DEFAULT_CONFIG.androidSmallIcon,
-  registerBackgroundHandlers = true,
+  registerBackgroundHandlers = false,
 } = {}) {
   config = Object.freeze({ trackUrl, appLinks, customActionRoutes, trackingHeaders, androidSmallIcon });
   tracker = null;
@@ -119,17 +122,27 @@ async function start({ onOpen: openHandler = null, onNewToken = null } = {}) {
   };
   stopCurrent = stop;
   isStarted = true;
-  await ensureChannel();
-
-  const initialNotification = await notifee.getInitialNotification();
-  if (initialNotification) {
-    await sdkTap(initialNotification.notification, initialNotification.pressAction?.id);
+  try {
+    await ensureChannel();
+    const initialNotification = await notifee.getInitialNotification();
+    if (initialNotification) {
+      await sdkTap(initialNotification.notification, initialNotification.pressAction?.id);
+    }
+    const initialMessage = await getInitialNotification(fcm);
+    if (initialMessage) await systemTap(initialMessage);
+  } catch (error) {
+    // A start that fails leaves nothing listening; the app can call start again.
+    stop();
+    throw error;
   }
-  const initialMessage = await getInitialNotification(fcm);
-  if (initialMessage) await systemTap(initialMessage);
   openPending();
   getTracker().flush();
   return stop;
+}
+
+/** True for an FCM message's data that OptiKPI sent (a tracking id or `optikpiKey`). */
+function isOptikpiPush(data) {
+  return payload.isOptikpiPush(payload.toStringMap(data));
 }
 
 async function ensureChannel() {
@@ -227,6 +240,7 @@ async function draw(data, title, body, imageUrl) {
 
 async function drawMessage(message) {
   const data = payload.toStringMap(message.data);
+  if (!payload.isOptikpiPush(data)) return false;
   const notification = message.notification;
   debug(`push received, trackingId ${payload.trackingId(data)}`);
   if (!(await isFirstDelivery(AsyncStorage, message.messageId))) {
@@ -244,18 +258,26 @@ async function drawMessage(message) {
   return isShown;
 }
 
-/** A push that arrived in the foreground: the SDK draws it. */
-function handleMessage(message) {
-  return drawMessage(message);
+/**
+ * A push that arrived in the foreground: the SDK draws OptiKPI's. Resolves to false for any other
+ * message, which is left to the app (`start` listens for these; your own onMessage listener keeps
+ * working).
+ */
+async function handleMessage(message) {
+  if (!isOptikpiPush(message.data)) return false;
+  await drawMessage(message);
+  return true;
 }
 
 /**
  * A push that arrived in the background. A push with a `notification` block is drawn by the OS
- * (its impression is reported when tapped); a data-only push is drawn by the SDK.
+ * (its impression is reported when tapped); a data-only push is drawn by the SDK. Resolves to
+ * false for a message that isn't OptiKPI's, which is left to the app.
  */
 async function handleBackgroundMessage(message) {
-  if (message.notification) return;
-  await drawMessage(message);
+  if (!isOptikpiPush(message.data)) return false;
+  if (!message.notification) await drawMessage(message);
+  return true;
 }
 
 function handleForegroundEvent({ type, detail }) {
@@ -265,39 +287,45 @@ function handleForegroundEvent({ type, detail }) {
   return undefined;
 }
 
-/** Notifee events while the app is in the background (a button, or a tap that opens the app). */
-function handleBackgroundEvent({ type, detail }) {
+/**
+ * Notifee events while the app is in the background (a button, or a tap that opens the app).
+ * Resolves to true for a tap on a push the SDK drew, false for the app's own notifications.
+ */
+async function handleBackgroundEvent({ type, detail }) {
   if (type === EventType.PRESS || type === EventType.ACTION_PRESS) {
     return sdkTap(detail.notification, detail.pressAction?.id);
   }
-  return Promise.resolve();
+  return false;
 }
 
-/** A tap on a push the SDK drew. */
+/** A tap on a push the SDK drew; false for any other notification. */
 async function sdkTap(notification, actionId) {
   const data = readNotificationData(notification);
-  if (!data) return;
+  if (!data) return false;
   const tapKey = `${notification.id}:${actionId}`;
-  if (handledTaps.has(tapKey)) return;
+  if (handledTaps.has(tapKey)) return true;
   handledTaps.add(tapKey);
   const buttonIndex = buttonIndexOf(actionId);
   // Android leaves a notification up when one of its buttons is pressed.
   if (buttonIndex != null && notification.id) await notifee.cancelNotification(notification.id);
-  const target = await handleTap({ data, config, tracker: getTracker(), buttonIndex });
-  open(target);
+  await openThenReport(handleTap({ data, config, tracker: getTracker(), buttonIndex }));
+  return true;
 }
 
-/** A tap on a push the OS drew (the app was in the background). */
+/** A tap on a push the OS drew (the app was in the background). Others are left to the app. */
 async function systemTap(message) {
+  const data = payload.toStringMap(message.data);
+  if (!payload.isOptikpiPush(data)) return;
   const tapKey = `fcm:${message.messageId}`;
   if (message.messageId && handledTaps.has(tapKey)) return;
   handledTaps.add(tapKey);
-  const target = await handleTap({
-    data: payload.toStringMap(message.data),
-    config,
-    tracker: getTracker(),
-  });
+  await openThenReport(handleTap({ data, config, tracker: getTracker() }));
+}
+
+/** Opens the target first; the reports go out alongside and never hold it up. */
+async function openThenReport({ target, reports }) {
   open(target);
+  await reports;
 }
 
 function open(target) {
@@ -336,6 +364,7 @@ export const OptikpiPush = Object.freeze({
   getToken,
   logout,
   showTest,
+  isOptikpiPush,
   handleMessage,
   handleBackgroundMessage,
   handleBackgroundEvent,

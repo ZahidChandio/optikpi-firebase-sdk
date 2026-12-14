@@ -13,24 +13,28 @@ export function buttonIndexOf(actionId) {
 }
 
 /**
- * Handles a tap on a push: reports it and resolves to where it leads (null: just opens the app).
- * The impression is reported too, since a push the OS drew never reached the SDK (OptiKPI
- * counts it once). A dismiss button is not a click.
+ * Handles a tap on a push: returns where it leads (`target`, null: just opens the app) right away,
+ * and `reports`, which settles once the impression and click are sent or kept. Open the target
+ * first: the reports never hold up the tap. The impression is reported too, since a push the OS
+ * drew never reached the SDK (OptiKPI counts it once). A dismiss button is not a click.
  */
-export async function handleTap({ data, config, tracker, buttonIndex = null }) {
+export function handleTap({ data, config, tracker, buttonIndex = null }) {
   debug(`push tapped, button ${buttonIndex}, trackingId ${payload.trackingId(data)}`);
-  const reports = [tracker.track(data, IMPRESSION)];
   let target = null;
+  let isClick = false;
   if (buttonIndex != null) {
     const button = payload.buttons(data)[buttonIndex];
     if (button && button.type !== "dismiss") {
       target = payload.buttonTarget(button, config);
-      reports.push(tracker.track(data, CLICK));
+      isClick = true;
     }
   } else {
     target = payload.tapTarget(data);
-    if (payload.shouldTrackTapClick(data)) reports.push(tracker.track(data, CLICK));
+    isClick = payload.shouldTrackTapClick(data);
   }
-  await Promise.all(reports);
-  return target;
+  const reports = Promise.all([
+    tracker.track(data, IMPRESSION),
+    isClick ? tracker.track(data, CLICK) : null,
+  ]).then(() => undefined);
+  return { target, reports };
 }

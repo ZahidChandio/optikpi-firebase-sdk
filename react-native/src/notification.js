@@ -50,8 +50,9 @@ export function buildNotification({ id, data, title, body, imageUrl, config, pla
       timestamp: style.endsAt,
       showChronometer: true,
       chronometerDirection: "down",
-      timeoutAfter: style.endsAt - now,
     });
+    // Removed at its end unless OptiKPI sent dismiss_on_expire false.
+    if (style.dismissOnExpire) android.timeoutAfter = style.endsAt - now;
   }
   if (isProgress) {
     android.progress = {

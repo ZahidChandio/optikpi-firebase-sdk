@@ -51,10 +51,11 @@ import { OptikpiPush } from "@optikpi/push-react-native";
 
 OptikpiPush.configure({
   trackUrl: "https://api.example.com/push/track", // your endpoint that forwards to OptiKPI
-  appLinks: { deposit: "/wallet/deposit" },        // button action { type: "app_link" }
+  appLinks: { deposit: "/wallet/deposit" },        // deeplink button value "app://deposit"
   customActionRoutes: { wallet: "/wallet" },       // button action { type: "custom" }
   trackingHeaders: { "x-api-key": "…" },
   androidSmallIcon: "ic_notification",
+  registerBackgroundHandlers: true,                // see below
 });
 ```
 
@@ -83,9 +84,28 @@ Taps that arrive before `start`, such as the tap that launched the app, wait and
 `start` has run and the app is in the foreground. Without `onOpen`, web URLs open in the browser
 and app paths are logged.
 
-If the app has its own FCM or Notifee background handlers, pass
-`registerBackgroundHandlers: false` and call `OptikpiPush.handleBackgroundMessage(message)` and
-`OptikpiPush.handleBackgroundEvent(event)` from them (both handlers can be registered only once).
+**The SDK only acts on OptiKPI's pushes** (those with a tracking id or `optikpiKey`); other
+messages and notifications are left to the app. A tap opens its target first, and the impression
+and click are sent alongside, so a slow network never holds up the tap.
+
+It takes over nothing of the app's unless asked. FCM and Notifee keep one background handler
+each per app. With `registerBackgroundHandlers: true`, `configure` registers the SDK's (they
+ignore everything that isn't OptiKPI's). If the app has its own, leave it false (the default)
+and call the SDK from them; each resolves to false for what isn't OptiKPI's:
+
+```js
+setBackgroundMessageHandler(getMessaging(), async (message) => {
+  if (await OptikpiPush.handleBackgroundMessage(message)) return;
+  // your own messages
+});
+notifee.onBackgroundEvent(async (event) => {
+  if (await OptikpiPush.handleBackgroundEvent(event)) return;
+  // your own notifications
+});
+```
+
+Without either, data-only pushes aren't drawn in the background. Foreground listeners
+(`onMessage`, `notifee.onForegroundEvent`) allow many, so the app's own keep working.
 
 ## What draws what
 
@@ -100,7 +120,8 @@ So OptiKPI should send **data-only pushes to Android** (buttons, styles, impress
 
 On Android a carousel and a banner-overlay push show the banner (the first carousel image); the
 Java SDK flips the images and draws the overlay. The timer counts down in the header and the push
-is removed at the end; a timer push that arrives after its end isn't shown. A progress push shows
+is removed at the end, unless `dismiss_on_expire` is `false`; a timer push that arrives after its
+end isn't shown. A progress push shows
 a progress bar.
 
 ## Debug and test
@@ -115,8 +136,9 @@ await OptikpiPush.showTest({
   body: "Deposit today for 50 free spins",
   bannerImageUrl: "https://picsum.photos/720/360",
   url: "/promotions",
-  style: "progress",
-  progressValue: "60",
+  notification_type: "progress_bar",
+  progress_current: "60",
+  progress_max: "100",
   buttons: '[{"label":"Deposit","action":{"type":"deeplink","value":"app://deposit"}}]',
 });
 ```

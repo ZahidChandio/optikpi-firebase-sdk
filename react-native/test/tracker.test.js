@@ -79,6 +79,25 @@ test("a network error keeps the report", async () => {
   assert.deepEqual(server.sent, ["impression_t1"]);
 });
 
+test("a kept report holds only its id, status and attempts", async () => {
+  const { server, tracker, storage } = setup();
+  server.status = 500;
+  await tracker().track({ analyticsLabel: "t1", title: "Your bonus", body: "50 free spins" }, IMPRESSION);
+  const kept = [...storage.map.entries()].filter(([key]) => key.startsWith("optikpi_push.pending."));
+  assert.equal(kept.length, 1);
+  assert.deepEqual(JSON.parse(kept[0][1]), { trackingId: "t1", status: "impression", attempts: 1 });
+});
+
+test("a kept report from an earlier version (with the whole push) is still sent", async () => {
+  const { server, tracker, storage } = setup();
+  storage.map.set(
+    "optikpi_push.pending.impression_t9",
+    JSON.stringify({ status: "impression", attempt: 2, data: { analyticsLabel: "t9", title: "Hi" } })
+  );
+  await tracker().flush();
+  assert.deepEqual(server.sent, ["impression_t9"]);
+});
+
 test("drops a report after its last attempt", async () => {
   const { server, tracker } = setup();
   server.status = 500;

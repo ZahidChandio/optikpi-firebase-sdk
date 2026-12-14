@@ -8,7 +8,7 @@ export type AppLinks = Record<string, string>;
 export interface PushConfig {
   /** Your endpoint that forwards impression and click reports to OptiKPI. Null sends none. */
   trackUrl?: string | null;
-  /** App-link name (from a button's `app_link` action) to the path or URL to open. */
+  /** `app://<name>` button links (deeplink actions) to the path or URL to open. */
   appLinks?: AppLinks;
   /** Custom action name (from a button's `custom` action) to the path or URL to open. */
   customActionRoutes?: AppLinks;
@@ -16,7 +16,10 @@ export interface PushConfig {
   trackingHeaders?: Record<string, string>;
   /** Android small icon: a drawable or mipmap resource name. Default "ic_launcher". */
   androidSmallIcon?: string;
-  /** Registers the SDK's background handlers. Default true. */
+  /**
+   * Registers the SDK's FCM and Notifee background handlers, which ignore everything that isn't
+   * OptiKPI's. Default false: call handleBackgroundMessage and handleBackgroundEvent from yours.
+   */
   registerBackgroundHandlers?: boolean;
 }
 
@@ -43,6 +46,8 @@ export interface PushStyle {
   endsAt: number | null;
   progressValue: number | null;
   progressMax: number | null;
+  /** False when OptiKPI sent `dismiss_on_expire: false`: a timer push stays after its end. */
+  dismissOnExpire: boolean;
   images: string[];
   intervalMs: number | null;
 }
@@ -63,12 +68,14 @@ export const OptikpiPush: {
   logout(): Promise<boolean>;
   /** Draws a push from sample data, without Firebase or reports. Resolves false when not shown. */
   showTest(data: PushData): Promise<boolean>;
-  /** For your own onMessage handler: draws a foreground push. */
+  /** True for an FCM message's data that OptiKPI sent (a tracking id or `optikpiKey`). */
+  isOptikpiPush(data: PushData | null | undefined): boolean;
+  /** Draws an OptiKPI foreground push. Resolves false for other messages, left to the app. */
   handleMessage(message: FirebaseMessagingTypes.RemoteMessage): Promise<boolean>;
-  /** For your own background message handler: draws a data-only push. */
-  handleBackgroundMessage(message: FirebaseMessagingTypes.RemoteMessage): Promise<void>;
-  /** For your own notifee.onBackgroundEvent handler. */
-  handleBackgroundEvent(event: Event): Promise<void>;
+  /** For your own background message handler. Resolves false for messages that aren't OptiKPI's. */
+  handleBackgroundMessage(message: FirebaseMessagingTypes.RemoteMessage): Promise<boolean>;
+  /** For your own notifee.onBackgroundEvent handler. Resolves false for your app's own notifications. */
+  handleBackgroundEvent(event: Event): Promise<boolean>;
   /** Logs each step to the console. */
   debug: boolean;
 };
@@ -76,6 +83,10 @@ export const OptikpiPush: {
 export namespace PushPayload {
   function toStringMap(data: PushData | null | undefined): Record<string, string>;
   function trackingId(data: Record<string, string>): string | null;
+  function isOptikpiPush(data: Record<string, string>): boolean;
+  function timerEnd(value: string | null): number | null;
+  function isAppPath(value: string): boolean;
+  function isSafeTarget(value: string): boolean;
   function withoutTrackingIds(data: Record<string, string>): Record<string, string>;
   function title(data: Record<string, string>): string | null;
   function body(data: Record<string, string>): string | null;

@@ -47,9 +47,18 @@ test("contract: carousel image", () => {
   }
 });
 
+test("contract: whether a push is OptiKPI's", () => {
+  for (const { data, expected } of cases.isOptikpiPush) {
+    assert.equal(payload.isOptikpiPush(data), expected, JSON.stringify(data));
+  }
+});
+
 test("contract: push style", () => {
   for (const { name, data, expected } of cases.pushStyle) {
-    assert.deepEqual(payload.pushStyle(data), expected, name);
+    const style = payload.pushStyle(data);
+    // dismissOnExpire is checked where a case names it (it's true by default).
+    if (!("dismissOnExpire" in expected)) delete style.dismissOnExpire;
+    assert.deepEqual(style, expected, name);
   }
 });
 

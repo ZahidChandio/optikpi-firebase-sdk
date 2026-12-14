@@ -1,6 +1,7 @@
 import { trackingId as readTrackingId } from "./payload.js";
 import { VERSION } from "./version.js";
 import { debug, warn } from "./log.js";
+import { readItems, removeItems } from "./storage.js";
 
 export const IMPRESSION = "impression";
 export const CLICK = "click";
@@ -26,8 +27,17 @@ export function isExpired(sentAt, now) {
  * safe. Each report is its own storage key, so a headless task and the app never overwrite each
  * other's entries.
  *
- * `storage` has AsyncStorage's getItem, setItem, removeItem and getAllKeys.
+ * A kept report holds only its tracking id, status and attempts; it's saved before the send, so
+ * a report survives the app being closed mid-send.
+ *
+ * `storage` has AsyncStorage's getItem, setItem, removeItem and getAllKeys (and uses multiGet and
+ * multiRemove when it has them).
  */
+/** What a kept report holds: no title, body or other push content. */
+export function pendingEntry(trackingId, status, attempts) {
+  return JSON.stringify({ trackingId, status, attempts });
+}
+
 export function createTracker({ config, platform, storage, fetchImpl = fetch, now = Date.now }) {
   let queue = Promise.resolve();
 
@@ -66,56 +76,60 @@ export function createTracker({ config, platform, storage, fetchImpl = fetch, no
   }
 
   /** True when the report is sent (now or earlier). */
-  async function deliver(data, id, status, attempt) {
+  async function deliver(id, status, attempt) {
     const key = `${status}_${id}`;
     if ((await storage.getItem(SENT_PREFIX + key)) != null) {
       await storage.removeItem(PENDING_PREFIX + key);
       return true;
     }
+    const wasKept = (await storage.getItem(PENDING_PREFIX + key)) != null;
+    const isKept =
+      attempt < MAX_ATTEMPTS && (wasKept || (await pendingKeys()).length < MAX_PENDING);
+    if (isKept) {
+      await storage.setItem(PENDING_PREFIX + key, pendingEntry(id, status, attempt));
+    } else if (wasKept) {
+      await storage.removeItem(PENDING_PREFIX + key);
+    }
     if (await send(id, status)) {
       await storage.setItem(SENT_PREFIX + key, String(now()));
-      await storage.removeItem(PENDING_PREFIX + key);
+      if (isKept) await storage.removeItem(PENDING_PREFIX + key);
       debug(`${status} sent for ${id}`);
       return true;
     }
-    const isKept = (await storage.getItem(PENDING_PREFIX + key)) != null;
-    if (attempt >= MAX_ATTEMPTS || (!isKept && (await pendingKeys()).length >= MAX_PENDING)) {
-      await storage.removeItem(PENDING_PREFIX + key);
-      warn(`${status} for ${id} dropped after ${attempt} tries`);
-      return false;
-    }
-    await storage.setItem(PENDING_PREFIX + key, JSON.stringify({ status, attempt, data }));
+    if (!isKept) warn(`${status} for ${id} dropped after ${attempt} tries`);
     return false;
   }
 
   async function sendPending(skipKey) {
-    for (const storageKey of await pendingKeys()) {
-      const key = storageKey.slice(PENDING_PREFIX.length);
-      if (key === skipKey) continue;
+    const keys = (await pendingKeys()).filter((key) => key.slice(PENDING_PREFIX.length) !== skipKey);
+    for (const [storageKey, raw] of await readItems(storage, keys)) {
       let entry;
       try {
-        entry = JSON.parse(await storage.getItem(storageKey));
+        entry = JSON.parse(raw);
       } catch {
         entry = null;
       }
-      const id = entry && readTrackingId(entry.data);
+      // Entries from before 0.1.0's last change held the whole push as `data`.
+      const id =
+        entry && (typeof entry.trackingId === "string" ? entry.trackingId : readTrackingId(entry.data));
       if (!id || typeof entry.status !== "string") {
         await storage.removeItem(storageKey);
         continue;
       }
-      const attempt = Number.isInteger(entry.attempt) ? entry.attempt : 1;
+      const tries = entry.attempts ?? entry.attempt;
+      const attempt = Number.isInteger(tries) ? tries : 1;
       // The endpoint is down again: the rest wait for the next report or start.
-      if (!(await deliver(entry.data, id, entry.status, attempt + 1))) return;
+      if (!(await deliver(id, entry.status, attempt + 1))) return;
     }
   }
 
   async function forgetOldSent() {
     const time = now();
-    for (const key of await storage.getAllKeys()) {
-      if (key.startsWith(SENT_PREFIX) && isExpired(await storage.getItem(key), time)) {
-        await storage.removeItem(key);
-      }
-    }
+    const keys = (await storage.getAllKeys()).filter((key) => key.startsWith(SENT_PREFIX));
+    const expired = (await readItems(storage, keys))
+      .filter(([, sentAt]) => isExpired(sentAt, time))
+      .map(([key]) => key);
+    await removeItems(storage, expired);
   }
 
   return {
@@ -124,7 +138,7 @@ export function createTracker({ config, platform, storage, fetchImpl = fetch, no
       const id = readTrackingId(data);
       if (!id || !config.trackUrl) return Promise.resolve();
       return enqueue(async () => {
-        if (await deliver(data, id, status, 1)) await sendPending(`${status}_${id}`);
+        if (await deliver(id, status, 1)) await sendPending(`${status}_${id}`);
       });
     },
     /** Sends kept reports, and forgets sent reports older than 30 days. */

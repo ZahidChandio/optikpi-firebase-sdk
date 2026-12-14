@@ -46,6 +46,14 @@ export function trackingId(data) {
   return first(...TRACKING_KEYS.map((key) => read(data, key)));
 }
 
+/**
+ * True for a push OptiKPI sent: it has a tracking id or OptiKPI's `optikpiKey`. The SDK leaves
+ * every other push (the app's own backend, another CRM) to the app.
+ */
+export function isOptikpiPush(data) {
+  return trackingId(data) != null || read(data, "optikpiKey") != null;
+}
+
 /** The data without its tracking ids, so nothing is reported for it (test pushes). */
 export function withoutTrackingIds(data) {
   const copy = { ...data };
@@ -130,6 +138,7 @@ function numberOrNull(value) {
 const PLAIN = Object.freeze({
   type: "plain",
   endsAt: null,
+  dismissOnExpire: true,
   progressValue: null,
   progressMax: null,
   images: [],
@@ -139,23 +148,20 @@ const PLAIN = Object.freeze({
 /** The push's style; a style whose fields are missing or unusable is `plain`. */
 export function pushStyle(data) {
   const images = carouselImages(data);
-  const requested = {
-    timer: "timer",
-    progress: "progress",
-    carousel: "carousel",
-    banneroverlay: "bannerOverlay",
-  }[read(data, "style")?.toLowerCase()];
-  const type = requested ?? (images.length >= 2 ? "carousel" : "plain");
+  const type =
+    styleType(read(data, "notification_type")) ??
+    styleType(read(data, "style")) ??
+    (images.length >= 2 ? "carousel" : "plain");
 
   if (type === "timer") {
-    const end = read(data, "timerEndsAt");
-    if (end && DIGITS.test(end) && end.length <= 13) {
-      const value = Number(end);
-      return { ...PLAIN, type, endsAt: end.length < 12 ? value * 1000 : value };
+    const endsAt = timerEnd(first(read(data, "timer_end_at"), read(data, "timerEndsAt")));
+    if (endsAt != null) {
+      const dismiss = read(data, "dismiss_on_expire")?.toLowerCase();
+      return { ...PLAIN, type, endsAt, dismissOnExpire: dismiss !== "false" && dismiss !== "0" };
     }
   } else if (type === "progress") {
-    const value = numberOrNull(read(data, "progressValue"));
-    const rawMax = read(data, "progressMax");
+    const value = numberOrNull(first(read(data, "progress_current"), read(data, "progressValue")));
+    const rawMax = first(read(data, "progress_max"), read(data, "progressMax"));
     const max = rawMax == null ? 100 : numberOrNull(rawMax);
     if (value != null && max != null && max > 0) {
       return { ...PLAIN, type, progressValue: Math.min(max, Math.max(0, value)), progressMax: max };
@@ -166,6 +172,60 @@ export function pushStyle(data) {
     if (bannerUrl(data) != null) return { ...PLAIN, type };
   }
   return { ...PLAIN };
+}
+
+function styleType(requested) {
+  switch (requested?.toLowerCase()) {
+    case "timer":
+      return "timer";
+    case "progress":
+    case "progress_bar":
+      return "progress";
+    case "carousel":
+      return "carousel";
+    case "banneroverlay":
+      return "bannerOverlay";
+    default:
+      return null;
+  }
+}
+
+const ISO_TIME =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|z|([+-])(\d{2}):?(\d{2}))$/;
+
+/**
+ * The timer's end in epoch milliseconds: epoch milliseconds or seconds (digits only, at most 13;
+ * fewer than 12 means seconds), or an ISO 8601 time with `Z` or an offset. Else null.
+ */
+export function timerEnd(end) {
+  if (end == null) return null;
+  if (DIGITS.test(end)) {
+    if (end.length > 13) return null;
+    const value = Number(end);
+    return end.length < 12 ? value * 1000 : value;
+  }
+  const match = ISO_TIME.exec(end);
+  if (!match) return null;
+  const part = (group) => Number(match[group]);
+  const [year, month, day, hour, minute] = [part(1), part(2), part(3), part(4), part(5)];
+  const second = match[6] == null ? 0 : part(6);
+  const millis = match[7] == null ? 0 : Number(`${match[7]}00`.slice(0, 3));
+  let offsetMinutes = 0;
+  if (match[9] != null) {
+    const [offsetHours, offsetMins] = [part(10), part(11)];
+    if (offsetHours > 18 || offsetMins > 59) return null;
+    offsetMinutes = (match[9] === "-" ? -1 : 1) * (offsetHours * 60 + offsetMins);
+  }
+  if (month < 1 || month > 12 || hour > 23 || minute > 59 || second > 59) return null;
+  const utc = new Date(Date.UTC(year, month - 1, day, hour, minute, second, millis));
+  // Date.UTC rolls an impossible day (February 30) into the next month.
+  if (utc.getUTCMonth() !== month - 1 || utc.getUTCDate() !== day) return null;
+  return utc.getTime() - offsetMinutes * 60000;
+}
+
+/** True for a path inside the app (`/…`, not `//host`). */
+export function isAppPath(value) {
+  return typeof value === "string" && value.startsWith("/") && !value.startsWith("//");
 }
 
 /** `▰▰▰▰▰▰▱▱▱▱ 60%`: 10 cells, then the percentage (where there's no progress bar). */
@@ -283,7 +343,7 @@ export function buttonTarget(button, { appLinks = {}, customActionRoutes = {} } 
 }
 
 function deepLinkTarget(link, appLinks) {
-  if (!link) return null;
+  if (!link || !isSafeTarget(link)) return null;
   if ((link.startsWith("/") && !link.startsWith("//")) || isWebUrl(link)) return link;
   // scheme://host/path (React Native's URL lacks some parts, so it's parsed here).
   const match = /^([a-z][a-z0-9+.-]*):\/\/([^/?#]*)([^?#]*)/i.exec(link);

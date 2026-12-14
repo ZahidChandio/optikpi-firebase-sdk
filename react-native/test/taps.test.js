@@ -23,7 +23,8 @@ function tap(data, buttonIndex) {
     storage: memoryStorage(),
     fetchImpl: server.fetch,
   });
-  return handleTap({ data, config, tracker, buttonIndex }).then((target) => ({ target, server }));
+  const { target, reports } = handleTap({ data, config, tracker, buttonIndex });
+  return reports.then(() => ({ target, server }));
 }
 
 test("a tap opens the tap target and counts as impression and click", async () => {
@@ -50,6 +51,26 @@ test("a dismiss button and an unknown index only close", async () => {
     assert.equal(target, null);
     assert.deepEqual(server.sent, ["impression_t1"]);
   }
+});
+
+test("the target is known before any report is sent", () => {
+  const server = fakeServer();
+  let release;
+  const blocked = new Promise((resolve) => (release = resolve));
+  const tracker = createTracker({
+    config,
+    platform: "android",
+    storage: memoryStorage(),
+    fetchImpl: async (...args) => {
+      await blocked;
+      return server.fetch(...args);
+    },
+  });
+  const { target, reports } = handleTap({ data: { analyticsLabel: "t1", url: "/games" }, config, tracker });
+  assert.equal(target, "/games");
+  assert.deepEqual(server.sent, []);
+  release();
+  return reports;
 });
 
 test("buttonIndexOf", () => {

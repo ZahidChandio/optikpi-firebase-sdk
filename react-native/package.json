@@ -9,11 +9,11 @@
   "types": "index.d.ts",
   "files": ["src", "index.d.ts", "CHANGELOG.md", "LICENSE"],
   "peerDependencies": {
-    "@notifee/react-native": ">=9.1.8",
-    "@react-native-async-storage/async-storage": ">=2",
-    "@react-native-firebase/app": ">=22",
-    "@react-native-firebase/messaging": ">=22",
-    "react-native": ">=0.76"
+    "@notifee/react-native": ">=9.1.8 <10",
+    "@react-native-async-storage/async-storage": ">=2 <4",
+    "@react-native-firebase/app": ">=22 <28",
+    "@react-native-firebase/messaging": ">=22 <28",
+    "react-native": ">=0.76 <1"
   },
   "scripts": {
     "test": "node --test"
